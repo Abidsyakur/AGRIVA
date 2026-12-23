@@ -1,25 +1,42 @@
-using System.Data;
-using System.Collections.Generic;
 using System;
+using System.Collections.Generic;
+using System.Data;
 using AGRIVA.Models;
 using AGRIVA.Repositories;
+using AGRIVA.Services;
 
 namespace AGRIVA.Controllers
 {
+    /// <summary>Adapter Windows Forms; seluruh aturan petani berada pada PetaniService.</summary>
     public class PetaniController
     {
-        private readonly PetaniRepository repository;
+        private readonly PetaniService service;
 
-        public PetaniController() : this(new PetaniRepository()) { }
-        public PetaniController(PetaniRepository repository) { this.repository = repository; }
+        public PetaniController() : this(new PetaniService(new PetaniRepository())) { }
 
-        public DataTable GetDataPetani() { return repository.GetAll(); }
-        public List<Petani> AmbilPetaniAktif() { return repository.GetActive(); }
+        // Constructor lama dipertahankan agar pemanggil/test yang sudah ada tetap kompatibel.
+        public PetaniController(PetaniRepository repository)
+            : this(new PetaniService(repository)) { }
+
+        public PetaniController(PetaniService service)
+        {
+            if (service == null) throw new ArgumentNullException("service");
+            this.service = service;
+        }
+
+        public DataTable GetDataPetani()
+        {
+            return service.GetAll(SesiPengguna.SaatIni);
+        }
+
+        public List<Petani> AmbilPetaniAktif()
+        {
+            return service.GetActive(SesiPengguna.SaatIni);
+        }
+
         public void SimpanPetani(Petani petani)
         {
-            if (petani == null) throw new ArgumentNullException("petani");
-            if (string.IsNullOrWhiteSpace(petani.NamaPetani)) throw new ArgumentException("Nama petani harus diisi.");
-            repository.Save(petani);
+            service.Save(petani, SesiPengguna.SaatIni);
         }
     }
 }

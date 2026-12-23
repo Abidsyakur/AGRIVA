@@ -1,64 +1,90 @@
 using System;
 using System.Data;
+using System.Collections.Generic;
+using System.Linq;
 using AGRIVA.Models;
 using AGRIVA.Repositories;
+using AGRIVA.Services;
 
 namespace AGRIVA.Controllers
 {
-    /// <summary>Aturan aplikasi untuk transaksi panen.</summary>
+    /// <summary>Controller kompatibilitas antara Windows Forms dan business service panen.</summary>
     public class PanenController
     {
-        private readonly PanenRepository repository;
+        private readonly PanenService service;
+        private readonly LaporanService laporanService;
 
         public PanenController() : this(new PanenRepository()) { }
 
         public PanenController(PanenRepository repository)
+            : this(new PanenService(repository), new LaporanService(repository)) { }
+
+        public PanenController(PanenService service, LaporanService laporanService)
         {
-            if (repository == null) throw new ArgumentNullException("repository");
-            this.repository = repository;
+            if (service == null) throw new ArgumentNullException("service");
+            if (laporanService == null) throw new ArgumentNullException("laporanService");
+            this.service = service;
+            this.laporanService = laporanService;
         }
 
-        public void Simpan(Panen panen)
+        public void Simpan(Panen panen) { Simpan(panen, false); }
+
+        public void Simpan(Panen panen, bool konfirmasiHargaTerbaru)
         {
             if (panen == null) throw new ArgumentNullException("panen");
-            if (string.IsNullOrWhiteSpace(panen.NoTransaksi))
-                throw new ArgumentException("Nomor transaksi wajib diisi.");
             if (panen.IdPetani <= 0 || panen.IdKomoditas <= 0 || panen.IdKualitas <= 0)
                 throw new ArgumentException("Petani, komoditas, dan kualitas wajib dipilih.");
             if (panen.BeratKg <= 0) throw new ArgumentException("Berat panen harus lebih dari nol.");
-            if (panen.HargaSaatTransaksi < 0 || panen.TotalUang < 0)
-                throw new ArgumentException("Nilai harga dan total tidak valid.");
-            repository.Insert(panen);
+            service.Save(panen, SesiPengguna.SaatIni, konfirmasiHargaTerbaru);
         }
 
-        public DataTable AmbilRiwayatSetoran()
+        public DataTable AmbilRiwayatSetoran() { return service.GetSetoran(SesiPengguna.SaatIni); }
+        public NotaPanen AmbilNota(int idPanen) { return service.GetReceipt(idPanen, SesiPengguna.SaatIni); }
+        public DataTable AmbilDataMuatan() { return AmbilDataMuatan(SesiPengguna.SaatIni); }
+        public DataTable AmbilDataMuatan(Pengguna pengguna) { return service.GetMuatan(pengguna); }
+        public DataTable AmbilDataLaporan() { return AmbilDataLaporan(SesiPengguna.SaatIni); }
+        public DataTable AmbilDataLaporan(Pengguna pengguna)
         {
-            return repository.GetAllForSetoran();
+            return laporanService.Get(pengguna, null, null, null);
         }
-        public DataTable AmbilDataMuatan()
+        public DataTable AmbilDataLaporan(Pengguna pengguna, DateTime? tanggalDari, DateTime? tanggalSampai, int? idStatusBarang)
         {
-            return repository.GetAllForMuatan();
+            return laporanService.Get(pengguna, tanggalDari, tanggalSampai, idStatusBarang);
         }
 
-        public DataTable AmbilDataLaporan()
+        public int EksporLaporanCsv(string destinationPath, DateTime? tanggalDari, DateTime? tanggalSampai, int? idStatusBarang)
         {
-            return repository.GetAllForLaporan();
+            return laporanService.ExportCsv(destinationPath, tanggalDari, tanggalSampai, idStatusBarang, SesiPengguna.SaatIni);
+        }
+
+        public DateTime? AmbilTanggalTransaksiPertama(Pengguna pengguna)
+        {
+            return laporanService.GetEarliestTransactionDate(pengguna);
         }
 
         public void Batalkan(int idPanen)
         {
-            if (idPanen <= 0) throw new ArgumentException("Transaksi tidak valid.", "idPanen");
-            repository.UpdateStatus(idPanen, 3);
+            Batalkan(idPanen, "", SesiPengguna.SaatIni);
         }
 
-        public void TandaiTerkirim(System.Collections.Generic.IEnumerable<int> ids)
+        public void Batalkan(int idPanen, string alasan, Pengguna pelaku)
+        {
+            service.Cancel(idPanen, alasan, pelaku);
+        }
+
+        public Pengiriman BuatSuratJalan(IEnumerable<int> ids, string tujuan, string alamatTujuan, string catatan, Pengguna pembuat)
+        {
+            return service.CreateShipment(ids, tujuan, alamatTujuan, catatan, pembuat);
+        }
+
+        // Legacy API retained for frontend compile compatibility; a status-only update is no longer permitted.
+        public void TandaiTerkirim(IEnumerable<int> ids)
         {
             if (ids == null) throw new ArgumentNullException("ids");
-            var daftarId = new System.Collections.Generic.List<int>(ids);
-            if (daftarId.Count == 0) throw new ArgumentException("Pilih minimal satu muatan.", "ids");
-            if (daftarId.Exists(id => id <= 0)) throw new ArgumentException("ID muatan tidak valid.", "ids");
-            repository.UpdateStatusBatch(daftarId, 2);
+            List<int> list = ids.ToList();
+            if (list.Count == 0) throw new ArgumentException("Pilih minimal satu muatan.", "ids");
+            if (list.Any(id => id <= 0)) throw new ArgumentException("ID muatan tidak valid.", "ids");
+            throw new InvalidOperationException("Surat jalan harus dibuat dengan tujuan dan alamat tujuan.");
         }
-
     }
 }

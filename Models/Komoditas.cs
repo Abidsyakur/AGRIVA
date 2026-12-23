@@ -7,5 +7,6 @@ namespace AGRIVA.Models
         public int HargaPerKg { get; set; }
         public string TanggalUpdateHarga { get; set; }
         public int IsAktif { get; set; }
+        public int? IdPengubahHarga { get; set; }
     }
 }

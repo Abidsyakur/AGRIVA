@@ -1308,7 +1308,7 @@
             this.cmbMuatanStatus.DropDownStyle = System.Windows.Forms.ComboBoxStyle.DropDownList;
             this.cmbMuatanStatus.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
             this.cmbMuatanStatus.Font = new System.Drawing.Font("Segoe UI", 9F);
-            this.cmbMuatanStatus.Items.AddRange(new object[] { "Semua Status", "Di Gudang", "Terkirim", "Dibatalkan" });
+            this.cmbMuatanStatus.Items.AddRange(new object[] { "Semua Status", "Di Gudang", "Dikirim", "Batal" });
             this.cmbMuatanStatus.SelectedIndex = 0;
             this.cmbMuatanStatus.Location = new System.Drawing.Point(6, 5);
             this.cmbMuatanStatus.Size = new System.Drawing.Size(143, 23);

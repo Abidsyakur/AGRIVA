@@ -41,16 +41,6 @@ namespace AGRIVA.Tests.Controllers
         }
 
         [TestMethod]
-        public void Simpan_WithoutTransactionNumber_ThrowsArgumentException()
-        {
-            Panen panen = CreateValidPanen();
-            panen.NoTransaksi = " ";
-
-            Assert.ThrowsException<ArgumentException>(
-                () => CreateController().Simpan(panen));
-        }
-
-        [TestMethod]
         public void Simpan_WithMissingRequiredMasterId_ThrowsArgumentException()
         {
             Panen panen = CreateValidPanen();
@@ -73,21 +63,6 @@ namespace AGRIVA.Tests.Controllers
                 () => CreateController().Simpan(zeroWeight));
             Assert.ThrowsException<ArgumentException>(
                 () => CreateController().Simpan(negativeWeight));
-        }
-
-        [TestMethod]
-        public void Simpan_WithNegativePriceOrTotal_ThrowsArgumentException()
-        {
-            Panen negativePrice = CreateValidPanen();
-            negativePrice.HargaSaatTransaksi = -1;
-
-            Panen negativeTotal = CreateValidPanen();
-            negativeTotal.TotalUang = -1;
-
-            Assert.ThrowsException<ArgumentException>(
-                () => CreateController().Simpan(negativePrice));
-            Assert.ThrowsException<ArgumentException>(
-                () => CreateController().Simpan(negativeTotal));
         }
 
         [TestMethod]

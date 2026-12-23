@@ -235,7 +235,8 @@ namespace AGRIVA
         private void btnMasuk_Click(object sender, EventArgs e)
         {
             string username = txtUsername.Text.Trim();
-            string password = txtPassword.Text.Trim();
+            // Passwords are opaque credentials: never normalize or trim them.
+            string password = txtPassword.Text;
 
             bool hasError = false;
 

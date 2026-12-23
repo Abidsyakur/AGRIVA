@@ -16,5 +16,14 @@
 
   <ItemGroup>
     <ProjectReference Include="..\AGRIVA.csproj" />
+    <Reference Include="System.Data.SQLite">
+      <HintPath>..\packages\Stub.System.Data.SQLite.Core.NetFramework.1.0.119.0\lib\net46\System.Data.SQLite.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
   </ItemGroup>
+  <Target Name="CopySQLiteInteropForTests" AfterTargets="Build">
+    <MakeDir Directories="$(OutDir)x64;$(OutDir)x86" />
+    <Copy SourceFiles="..\packages\Stub.System.Data.SQLite.Core.NetFramework.1.0.119.0\build\net46\x64\SQLite.Interop.dll" DestinationFolder="$(OutDir)x64" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="..\packages\Stub.System.Data.SQLite.Core.NetFramework.1.0.119.0\build\net46\x86\SQLite.Interop.dll" DestinationFolder="$(OutDir)x86" SkipUnchangedFiles="true" />
+  </Target>
 </Project>

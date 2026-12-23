@@ -3,12 +3,14 @@ using System.Collections.Generic;
 using System.Data;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Printing;
 using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Windows.Forms;
 using AGRIVA.Controllers;
 using AGRIVA.Models;
+using AGRIVA.Services;
 
 namespace AGRIVA
 {
@@ -21,6 +23,18 @@ namespace AGRIVA
         private readonly PetaniController petaniController = new PetaniController();
         private readonly KomoditasController komoditasController = new KomoditasController();
         private readonly Pengguna currentUser;
+        private Panel pnlModalSuratJalanCard;
+        private Panel pnlModalPasswordCard;
+        private LinkLabel lnkGantiPassword;
+        private TextBox txtPasswordLama;
+        private TextBox txtPasswordBaru;
+        private TextBox txtPasswordKonfirmasi;
+        private Label lblPasswordError;
+        private TextBox txtSuratJalanTujuan;
+        private TextBox txtSuratJalanAlamat;
+        private TextBox txtSuratJalanCatatan;
+        private Label lblSuratJalanError;
+        private List<int> selectedShipmentIds = new List<int>();
         public bool LogoutRequested { get; private set; }
         // ══════════════════════════════════════════════════════════
         // PALET WARNA PERSIS FIGMA
@@ -60,9 +74,10 @@ namespace AGRIVA
         private bool errSetorProduk = false;
         private bool errSetorKualitas = false;
         private bool errSetorBerat = false;
-        private double calculatedTotal = 0;
-        private double currentHargaKg = 0;
-        private double currentPenalti = 0;
+        private decimal calculatedTotal = 0m;
+        private decimal currentHargaKg = 0m;
+        private decimal currentPenalti = 0m;
+        private readonly IPricingStrategy pricingStrategy = new PercentagePenaltyPricingStrategy();
 
         // UI State
         private Button activeNavBtn = null;
@@ -80,8 +95,9 @@ namespace AGRIVA
         {
             public int Id { get; set; }
             public string Name { get; set; }
-            public double Price { get; set; }
-            public double Penalty { get; set; }
+            public decimal Price { get; set; }
+            public decimal Penalty { get; set; }
+            public DateTime? PriceUpdatedAt { get; set; }
             public override string ToString() => Name;
         }
 
@@ -91,6 +107,275 @@ namespace AGRIVA
         {
             currentUser = pengguna;
             InitializeComponent();
+            SetupShipmentModal();
+            SetupPasswordChangeModal();
+        }
+
+        private void SetupShipmentModal()
+        {
+            pnlModalSuratJalanCard = new Panel
+            {
+                BackColor = Color.FromArgb(250, 245, 234),
+                Size = new Size(500, 440),
+                Visible = false
+            };
+            pnlModalSuratJalanCard.Paint += (s, e) => DrawModalCard(e.Graphics, pnlModalSuratJalanCard);
+
+            var header = new Panel
+            {
+                BackColor = C_HEADER_GREEN,
+                Location = new Point(0, 0),
+                Size = new Size(500, 58)
+            };
+            var title = new Label
+            {
+                Text = "Buat Surat Jalan",
+                Font = new Font("Segoe UI", 15F, FontStyle.Bold),
+                ForeColor = C_TEXT_DARK,
+                Location = new Point(22, 14),
+                Size = new Size(420, 30)
+            };
+            header.Controls.Add(title);
+            pnlModalSuratJalanCard.Controls.Add(header);
+
+            pnlModalSuratJalanCard.Controls.Add(CreateShipmentLabel("Tujuan *", 22, 78));
+            txtSuratJalanTujuan = CreateShipmentTextBox(22, 101, 456, 30, false);
+            pnlModalSuratJalanCard.Controls.Add(txtSuratJalanTujuan);
+
+            pnlModalSuratJalanCard.Controls.Add(CreateShipmentLabel("Alamat Tujuan *", 22, 143));
+            txtSuratJalanAlamat = CreateShipmentTextBox(22, 166, 456, 66, true);
+            pnlModalSuratJalanCard.Controls.Add(txtSuratJalanAlamat);
+
+            pnlModalSuratJalanCard.Controls.Add(CreateShipmentLabel("Catatan (opsional)", 22, 245));
+            txtSuratJalanCatatan = CreateShipmentTextBox(22, 268, 456, 58, true);
+            pnlModalSuratJalanCard.Controls.Add(txtSuratJalanCatatan);
+
+            lblSuratJalanError = new Label
+            {
+                Text = "",
+                Font = new Font("Segoe UI", 8.5F),
+                ForeColor = C_ERR_RED,
+                Location = new Point(22, 334),
+                Size = new Size(456, 35),
+                Visible = false
+            };
+            pnlModalSuratJalanCard.Controls.Add(lblSuratJalanError);
+
+            var cancel = new Button
+            {
+                Text = "Kembali",
+                Font = new Font("Segoe UI", 9F, FontStyle.Bold),
+                ForeColor = C_TEXT_DARK,
+                BackColor = Color.White,
+                FlatStyle = FlatStyle.Flat,
+                Location = new Point(252, 382),
+                Size = new Size(105, 38),
+                Cursor = Cursors.Hand
+            };
+            cancel.FlatAppearance.BorderColor = C_DARK_BORDER;
+            cancel.Click += (s, e) => CloseModalSuratJalan();
+            pnlModalSuratJalanCard.Controls.Add(cancel);
+
+            var create = new Button
+            {
+                Text = "Buat Surat Jalan",
+                Font = new Font("Segoe UI", 9F, FontStyle.Bold),
+                ForeColor = C_TEXT_DARK,
+                BackColor = C_HEADER_GREEN,
+                FlatStyle = FlatStyle.Flat,
+                Location = new Point(366, 382),
+                Size = new Size(112, 38),
+                Cursor = Cursors.Hand
+            };
+            create.FlatAppearance.BorderSize = 0;
+            create.Click += (s, e) => ConfirmBuatSuratJalan();
+            pnlModalSuratJalanCard.Controls.Add(create);
+
+            pnlModalOverlay.Controls.Add(pnlModalSuratJalanCard);
+            pnlModalSuratJalanCard.BringToFront();
+        }
+
+        private void SetupPasswordChangeModal()
+        {
+            pnlModalPasswordCard = new Panel
+            {
+                BackColor = Color.FromArgb(250, 245, 234),
+                Size = new Size(500, 390),
+                Visible = false
+            };
+            pnlModalPasswordCard.Paint += (s, e) => DrawModalCard(e.Graphics, pnlModalPasswordCard);
+
+            var header = new Panel
+            {
+                BackColor = C_HEADER_GREEN,
+                Location = new Point(0, 0),
+                Size = new Size(500, 58)
+            };
+            header.Controls.Add(new Label
+            {
+                Text = "Ganti Password",
+                Font = new Font("Segoe UI", 15F, FontStyle.Bold),
+                ForeColor = C_TEXT_DARK,
+                Location = new Point(22, 14),
+                Size = new Size(420, 30)
+            });
+            pnlModalPasswordCard.Controls.Add(header);
+
+            pnlModalPasswordCard.Controls.Add(CreateShipmentLabel("Password saat ini *", 22, 76));
+            txtPasswordLama = CreateShipmentTextBox(22, 99, 456, 30, false);
+            txtPasswordLama.UseSystemPasswordChar = true;
+            pnlModalPasswordCard.Controls.Add(txtPasswordLama);
+
+            pnlModalPasswordCard.Controls.Add(CreateShipmentLabel("Password baru *", 22, 139));
+            txtPasswordBaru = CreateShipmentTextBox(22, 162, 456, 30, false);
+            txtPasswordBaru.UseSystemPasswordChar = true;
+            pnlModalPasswordCard.Controls.Add(txtPasswordBaru);
+
+            pnlModalPasswordCard.Controls.Add(CreateShipmentLabel("Konfirmasi password baru *", 22, 202));
+            txtPasswordKonfirmasi = CreateShipmentTextBox(22, 225, 456, 30, false);
+            txtPasswordKonfirmasi.UseSystemPasswordChar = true;
+            pnlModalPasswordCard.Controls.Add(txtPasswordKonfirmasi);
+
+            lblPasswordError = new Label
+            {
+                Text = "",
+                Font = new Font("Segoe UI", 8.5F),
+                ForeColor = C_ERR_RED,
+                Location = new Point(22, 264),
+                Size = new Size(456, 36),
+                Visible = false
+            };
+            pnlModalPasswordCard.Controls.Add(lblPasswordError);
+
+            var cancel = new Button
+            {
+                Text = "Kembali",
+                Font = new Font("Segoe UI", 9F, FontStyle.Bold),
+                ForeColor = C_TEXT_DARK,
+                BackColor = Color.White,
+                FlatStyle = FlatStyle.Flat,
+                Location = new Point(252, 324),
+                Size = new Size(105, 38),
+                Cursor = Cursors.Hand
+            };
+            cancel.FlatAppearance.BorderColor = C_DARK_BORDER;
+            cancel.Click += (s, e) => CloseModalGantiPassword();
+            pnlModalPasswordCard.Controls.Add(cancel);
+
+            var save = new Button
+            {
+                Text = "Simpan",
+                Font = new Font("Segoe UI", 9F, FontStyle.Bold),
+                ForeColor = C_TEXT_DARK,
+                BackColor = C_HEADER_GREEN,
+                FlatStyle = FlatStyle.Flat,
+                Location = new Point(366, 324),
+                Size = new Size(112, 38),
+                Cursor = Cursors.Hand
+            };
+            save.FlatAppearance.BorderSize = 0;
+            save.Click += (s, e) => ConfirmGantiPassword();
+            pnlModalPasswordCard.Controls.Add(save);
+            pnlModalOverlay.Controls.Add(pnlModalPasswordCard);
+
+            lnkGantiPassword = new LinkLabel
+            {
+                Text = "Ganti Password",
+                AutoSize = true,
+                Font = new Font("Segoe UI", 8.5F, FontStyle.Regular),
+                LinkColor = C_TEXT_MUTED,
+                ActiveLinkColor = C_TEXT_DARK,
+                VisitedLinkColor = C_TEXT_MUTED,
+                Visible = currentUser != null
+            };
+            lnkGantiPassword.LinkClicked += (s, e) => OpenModalGantiPassword();
+            pnlHeader.Controls.Add(lnkGantiPassword);
+        }
+
+        private void OpenModalGantiPassword()
+        {
+            txtPasswordLama.Clear();
+            txtPasswordBaru.Clear();
+            txtPasswordKonfirmasi.Clear();
+            lblPasswordError.Text = "";
+            lblPasswordError.Visible = false;
+            ShowModalCard(pnlModalPasswordCard);
+            txtPasswordLama.Focus();
+        }
+
+        private void CloseModalGantiPassword()
+        {
+            HideAllModalCards();
+            pnlModalOverlay.Visible = false;
+        }
+
+        private void ConfirmGantiPassword()
+        {
+            string current = txtPasswordLama.Text;
+            string replacement = txtPasswordBaru.Text;
+            string confirmation = txtPasswordKonfirmasi.Text;
+            string error = null;
+            if (string.IsNullOrEmpty(current)) error = "Password saat ini wajib diisi.";
+            else if (string.IsNullOrEmpty(replacement)) error = "Password baru wajib diisi.";
+            else if (!string.Equals(replacement, confirmation, StringComparison.Ordinal)) error = "Konfirmasi password baru tidak sama.";
+
+            if (error != null)
+            {
+                lblPasswordError.Text = error;
+                lblPasswordError.Visible = true;
+                return;
+            }
+
+            try
+            {
+                penggunaController.GantiPasswordSendiri(current, replacement);
+                CloseModalGantiPassword();
+                ShowToast("Password Berhasil Diubah", "Gunakan password baru saat masuk berikutnya");
+            }
+            catch (Exception ex)
+            {
+                lblPasswordError.Text = ex.Message;
+                lblPasswordError.Visible = true;
+            }
+        }
+
+        private Label CreateShipmentLabel(string text, int x, int y)
+        {
+            return new Label
+            {
+                Text = text,
+                Font = new Font("Segoe UI", 9F, FontStyle.Bold),
+                ForeColor = C_TEXT_DARK,
+                Location = new Point(x, y),
+                Size = new Size(250, 20)
+            };
+        }
+
+        private TextBox CreateShipmentTextBox(int x, int y, int width, int height, bool multiline)
+        {
+            return new TextBox
+            {
+                Font = new Font("Segoe UI", 9.5F),
+                ForeColor = C_TEXT_DARK,
+                BackColor = Color.White,
+                BorderStyle = BorderStyle.FixedSingle,
+                Location = new Point(x, y),
+                Size = new Size(width, height),
+                Multiline = multiline,
+                ScrollBars = multiline ? ScrollBars.Vertical : ScrollBars.None
+            };
+        }
+
+        private static string GetCanonicalRoleName(Pengguna pengguna)
+        {
+            if (pengguna == null) return "Pengguna";
+            switch (pengguna.IdRole)
+            {
+                case 1: return "Admin";
+                case 2: return "Petugas Gudang";
+                case 3: return "Supir";
+                default: return "Role tidak valid";
+            }
         }
 
         private void DashboardForm_Load(object sender, EventArgs e)
@@ -103,7 +388,8 @@ namespace AGRIVA
             SetupSetorGrid();
             SetupMuatanGrid();
             SetupUserGrid();
-            PopulateSetorDropdowns();
+            if (currentUser != null && (currentUser.IdRole == 1 || currentUser.IdRole == 2))
+                PopulateSetorDropdowns();
             WireNavigation();
             WireEvents();
             TerapkanHakAkses();
@@ -111,9 +397,31 @@ namespace AGRIVA
             lblLogoMain.Visible = false;
             lblLogoSub.Visible = false;
 
-            // Date picker defaults (Figma sample range)
-            dtpMuatanDari.Value = new DateTime(2024, 11, 1);
-            dtpMuatanSampai.Value = new DateTime(2026, 12, 31);
+            // Default report range starts at the first recorded transaction. This avoids
+            // hiding historical records behind a hard-coded Figma sample date range.
+            dtpMuatanSampai.Value = DateTime.Today;
+            dtpMuatanDari.Value = DateTime.Today;
+            if (currentUser != null && currentUser.IdRole == 1)
+            {
+                try
+                {
+                    DateTime? firstTransaction = panenController.AmbilTanggalTransaksiPertama(currentUser);
+                    if (firstTransaction.HasValue && firstTransaction.Value.Date <= DateTime.Today)
+                    {
+                        DateTime earliest = firstTransaction.Value.Date;
+                        dtpMuatanDari.Value = earliest < dtpMuatanDari.MinDate.Date
+                            ? dtpMuatanDari.MinDate.Date : earliest;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    // Do not prevent the whole dashboard from opening when the optional
+                    // initial report-range lookup fails. The report page will surface its
+                    // own data-loading error if the database remains unavailable.
+                    MessageBox.Show("Rentang awal laporan tidak dapat ditentukan: " + ex.Message,
+                        "Informasi Laporan", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+            }
 
             // Dynamic greeting
             int hour = DateTime.Now.Hour;
@@ -127,7 +435,9 @@ namespace AGRIVA
             lblDashGreeting.Text = greeting + ", " + namaPengguna;
             lblUsername.Text = namaPengguna;
             lblUsername.AutoSize = true;
-            lblAdminBadge.Text = currentUser == null ? "Pengguna" : currentUser.Peran;
+            // Role badge is derived from the canonical role ID. Never trust a stale legacy
+            // display string (Peran) that may disagree with tb_pengguna.id_role.
+            lblAdminBadge.Text = GetCanonicalRoleName(currentUser);
             lblAdminBadge.Width = Math.Max(62, TextRenderer.MeasureText(lblAdminBadge.Text, lblAdminBadge.Font).Width + 18);
             lblUsername.Location = new Point(btnKeluar.Left - lblUsername.Width - 18, 25);
             lblAdminBadge.Location = new Point(lblUsername.Left - lblAdminBadge.Width - 12, 23);
@@ -135,16 +445,21 @@ namespace AGRIVA
             lblDashSubtitle.Text = "Ringkasan gudang hari ini - " + dateStr;
 
             // Default start on Setor Panen or Petani
-            if (currentUser != null && string.Equals(currentUser.Peran, "Supir", StringComparison.OrdinalIgnoreCase))
+            if (currentUser != null && MuatanGridContract.ShouldOpenManifestByDefault(currentUser.IdRole))
                 SwitchToMuatanPage("Muatan Barang", "Centang barang muatan, isi tujuan, lalu buat surat jalan", btnNavMuatanBarang);
             else
                 SwitchToPage(pnlPetani, btnNavPetani);
-            LoadDashboardStats();
-            LoadPetaniData();
-            LoadProdukData();
-            LoadSetorData();
-            LoadMuatanData();
-            LoadUserData();
+            if (currentUser != null && (currentUser.IdRole == 1 || currentUser.IdRole == 2))
+            {
+                LoadDashboardStats();
+                LoadPetaniData();
+                LoadSetorData();
+                if (currentUser.IdRole == 1) LoadProdukData();
+                if (currentUser.IdRole == 1) LoadUserData();
+            }
+            // Manifest rows are loaded by SwitchToMuatanPage after its checkbox-grid
+            // columns have been created. Do not preload them here: Admin starts on a
+            // different page and the shared grid is initialized with report columns.
         }
 
         // ══════════════════════════════════════════════════════════
@@ -329,7 +644,7 @@ namespace AGRIVA
         // ══════════════════════════════════════════════════════════
         // CUSTOM PAINT & NEO-BRUTALIST SHADOWS
         // ══════════════════════════════════════════════════════════
-        private string _muatanMode = "muatan";
+        private string _muatanMode = "laporan";
         private Image _imgLogoSidebar = null;
 
         private Image GetLogoSidebar()
@@ -599,6 +914,10 @@ namespace AGRIVA
                         int wBerat = dgvSetorPanen.Columns["colSetorBerat"].Width;
                         int xPetugas = xBerat + wBerat;
                         int wPetugas = dgvSetorPanen.Columns["colSetorPetugas"].Width;
+                        int xNota = xPetugas + wPetugas;
+                        int wNota = dgvSetorPanen.Columns["colSetorNota"].Width;
+                        int xAksi = xNota + wNota;
+                        int wAksi = dgvSetorPanen.Columns["colSetorAksi"].Width;
 
                         pe.Graphics.DrawString("Tanggal", font, brText, new RectangleF(24, 0, wTgl - 24, h), sfLeft);
                         pe.Graphics.DrawString("Petani", font, brText, new RectangleF(xPetani + 16, 0, wPetani - 16, h), sfLeft);
@@ -606,6 +925,8 @@ namespace AGRIVA
                         pe.Graphics.DrawString("Kualitas", font, brText, new RectangleF(xKualitas, 0, wKualitas, h), sfCenter);
                         pe.Graphics.DrawString("Berat", font, brText, new RectangleF(xBerat + 16, 0, wBerat - 16, h), sfLeft);
                         pe.Graphics.DrawString("Petugas", font, brText, new RectangleF(xPetugas + 16, 0, wPetugas - 16, h), sfLeft);
+                        pe.Graphics.DrawString("Nota", font, brText, new RectangleF(xNota, 0, wNota, h), sfCenter);
+                        pe.Graphics.DrawString("Aksi", font, brText, new RectangleF(xAksi, 0, wAksi, h), sfCenter);
                     }
                 }
             };
@@ -653,7 +974,7 @@ namespace AGRIVA
                     var sfLeft = new StringFormat { LineAlignment = StringAlignment.Center };
                     var sfCenter = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
 
-                    if (_muatanMode == "muatan" && dgvMuatanBarang.Columns.Contains("colMuatanCheck"))
+                    if (_muatanMode == "muatan" && HasManifestGridColumns())
                     {
                         int wChk = dgvMuatanBarang.Columns["colMuatanCheck"].Width;
                         int xM = wChk, wM = dgvMuatanBarang.Columns["colMuatanKomoditas"].Width;
@@ -675,7 +996,7 @@ namespace AGRIVA
                         pe.Graphics.DrawString("Tanggal Masuk", font, brText, new RectangleF(xT + 16, 0, wT - 16, h), sfLeft);
                         pe.Graphics.DrawString("Status", font, brText, new RectangleF(xS, 0, wS, h), sfCenter);
                     }
-                    else if (dgvMuatanBarang.Columns.Contains("colMuatanTgl") && dgvMuatanBarang.Columns.Contains("colMuatanPetani"))
+                    else if (HasReportGridColumns())
                     {
                         int wTgl = dgvMuatanBarang.Columns["colMuatanTgl"].Width;
                         int xPetani = wTgl;
@@ -936,6 +1257,8 @@ namespace AGRIVA
             btnKeluar.Location = new Point(pnlHeader.Width - btnKeluar.Width - 36, 18);
             lblUsername.Location = new Point(btnKeluar.Left - lblUsername.Width - 18, 25);
             lblAdminBadge.Location = new Point(lblUsername.Left - lblAdminBadge.Width - 12, 23);
+            if (lnkGantiPassword != null)
+                lnkGantiPassword.Location = new Point(Math.Max(12, lblAdminBadge.Left - lnkGantiPassword.Width - 14), 25);
 
             // Petani Header & Table
             btnTambahPetani.Location = new Point(pnlPetaniHeader.Width - btnTambahPetani.Width - 10, 18);
@@ -1020,14 +1343,16 @@ namespace AGRIVA
             if (dgvSetorPanen.Columns.Contains("colSetorTgl") && dgvSetorPanen.Columns.Contains("colSetorPetani"))
             {
                 int innerW = pnlSetorTableOuter.Width - 5;
-                int fixedCols = 110 + 95 + 95 + 130; // 430
-                int avail = Math.Max(260, innerW - fixedCols);
+                int fixedCols = 110 + 95 + 95 + 130 + 78 + 92; // date, quality, weight, staff, receipt, action
+                int avail = Math.Max(220, innerW - fixedCols);
                 dgvSetorPanen.Columns["colSetorTgl"].Width = 110;
                 dgvSetorPanen.Columns["colSetorPetani"].Width = (int)(avail * 0.52);
                 dgvSetorPanen.Columns["colSetorProduk"].Width = avail - dgvSetorPanen.Columns["colSetorPetani"].Width;
                 dgvSetorPanen.Columns["colSetorKualitas"].Width = 95;
                 dgvSetorPanen.Columns["colSetorBerat"].Width = 95;
                 dgvSetorPanen.Columns["colSetorPetugas"].Width = 130;
+                dgvSetorPanen.Columns["colSetorNota"].Width = 78;
+                dgvSetorPanen.Columns["colSetorAksi"].Width = 92;
             }
 
             pnlSetorTableInner.Size = new Size(pnlSetorTableOuter.Width - 4, pnlSetorTableOuter.Height - 4);
@@ -1049,7 +1374,7 @@ namespace AGRIVA
                 pnlMuatanDipilihBox.Visible = true;
                 pnlMuatanTableOuter.Location = new Point(0, 80);
 
-                if (dgvMuatanBarang.Columns.Contains("colMuatanCheck") && dgvMuatanBarang.Columns.Contains("colMuatanPetani"))
+                if (HasManifestGridColumns())
                 {
                     int innerW = pnlMuatanTableOuter.Width - 5;
                     int fixedCols = 50 + 90 + 90 + 160 + 120; // 510
@@ -1078,7 +1403,7 @@ namespace AGRIVA
                 btnMuatanEksporCsv.Left = pnlMuatanSummaryBar.Width - btnMuatanEksporCsv.Width - 10;
                 pnlMuatanTableOuter.Location = new Point(0, 145);
 
-                if (dgvMuatanBarang.Columns.Contains("colMuatanTgl") && dgvMuatanBarang.Columns.Contains("colMuatanPetani"))
+                if (HasReportGridColumns())
                 {
                     int innerW = pnlMuatanTableOuter.Width - 5;
                     int fixedCols = 110 + 90 + 130 + 120 + 100; // 550
@@ -1110,13 +1435,13 @@ namespace AGRIVA
             if (dgvOther.Columns.Contains("colUserNama"))
             {
                 int innerW = pnlOtherTableOuter.Width - 5;
-                int fixedCols = 160 + 130 + 80; // 370
+                int fixedCols = 160 + 130 + 120; // role, status and combined edit/reset actions
                 int avail = Math.Max(260, innerW - fixedCols);
                 dgvOther.Columns["colUserNama"].Width = (int)(avail * 0.55);
                 dgvOther.Columns["colUserUname"].Width = avail - dgvOther.Columns["colUserNama"].Width;
                 dgvOther.Columns["colUserPeran"].Width = 160;
                 dgvOther.Columns["colUserStatus"].Width = 130;
-                dgvOther.Columns["colUserAksi"].Width = 80;
+                dgvOther.Columns["colUserAksi"].Width = 120;
             }
 
             pnlOtherTableInner.Size = new Size(pnlOtherTableOuter.Width - 4, pnlOtherTableOuter.Height - 4);
@@ -1134,6 +1459,10 @@ namespace AGRIVA
             pnlModalProdukCard.Location = new Point((pnlModalOverlay.Width - pnlModalProdukCard.Width) / 2, Math.Max(30, (pnlModalOverlay.Height - pnlModalProdukCard.Height) / 2));
             pnlModalBatalCard.Location = new Point((pnlModalOverlay.Width - pnlModalBatalCard.Width) / 2, Math.Max(20, (pnlModalOverlay.Height - pnlModalBatalCard.Height) / 2));
             pnlModalUserCard.Location = new Point((pnlModalOverlay.Width - pnlModalUserCard.Width) / 2, Math.Max(20, (pnlModalOverlay.Height - pnlModalUserCard.Height) / 2));
+            if (pnlModalSuratJalanCard != null)
+                pnlModalSuratJalanCard.Location = new Point((pnlModalOverlay.Width - pnlModalSuratJalanCard.Width) / 2, Math.Max(20, (pnlModalOverlay.Height - pnlModalSuratJalanCard.Height) / 2));
+            if (pnlModalPasswordCard != null)
+                pnlModalPasswordCard.Location = new Point((pnlModalOverlay.Width - pnlModalPasswordCard.Width) / 2, Math.Max(20, (pnlModalOverlay.Height - pnlModalPasswordCard.Height) / 2));
         }
 
         private void DrawStatCard(Graphics g, Panel card, string title, string iconType, string val, string unit, string sub)
@@ -1359,8 +1688,16 @@ namespace AGRIVA
             dgvSetorPanen.Columns.Add(new DataGridViewTextBoxColumn { Name = "colSetorKualitas", HeaderText = "Kualitas", Width = 95 });
             dgvSetorPanen.Columns.Add(new DataGridViewTextBoxColumn { Name = "colSetorBerat", HeaderText = "Berat", Width = 95 });
             dgvSetorPanen.Columns.Add(new DataGridViewTextBoxColumn { Name = "colSetorPetugas", HeaderText = "Petugas", Width = 130 });
+            dgvSetorPanen.Columns.Add(new DataGridViewTextBoxColumn { Name = "colSetorId", Visible = false });
+            dgvSetorPanen.Columns.Add(new DataGridViewTextBoxColumn { Name = "colSetorNoTrx", Visible = false });
+            dgvSetorPanen.Columns.Add(new DataGridViewTextBoxColumn { Name = "colSetorPetugasId", Visible = false });
+            dgvSetorPanen.Columns.Add(new DataGridViewTextBoxColumn { Name = "colSetorStatus", Visible = false });
+            dgvSetorPanen.Columns.Add(new DataGridViewTextBoxColumn { Name = "colSetorTanggalRaw", Visible = false });
+            dgvSetorPanen.Columns.Add(new DataGridViewTextBoxColumn { Name = "colSetorNota", HeaderText = "Nota", Width = 78 });
+            dgvSetorPanen.Columns.Add(new DataGridViewTextBoxColumn { Name = "colSetorAksi", HeaderText = "Aksi", Width = 92 });
 
             dgvSetorPanen.CellPainting += DgvSetor_CellPainting;
+            dgvSetorPanen.CellClick += DgvSetor_CellClick;
         }
 
         private void DgvSetor_CellPainting(object sender, DataGridViewCellPaintingEventArgs e)
@@ -1417,7 +1754,94 @@ namespace AGRIVA
                     }
                 }
             }
+            else if (e.ColumnIndex == dgvSetorPanen.Columns["colSetorNota"].Index)
+            {
+                if (Convert.ToString(dgvSetorPanen.Rows[e.RowIndex].Cells["colSetorStatus"].Value) != "Batal")
+                {
+                    int btnW = 58, btnH = 25;
+                    int bx = e.CellBounds.X + (e.CellBounds.Width - btnW) / 2;
+                    int by = e.CellBounds.Y + (e.CellBounds.Height - btnH) / 2;
+                    var bRect = new Rectangle(bx, by, btnW, btnH);
+                    using (var path = RoundedPath(bRect, 7))
+                    using (var br = new SolidBrush(Color.FromArgb(253, 229, 180)))
+                    using (var pen = new Pen(Color.FromArgb(224, 167, 69), 1.1f))
+                    using (var fn = new Font("Segoe UI", 8F, FontStyle.Bold))
+                    using (var tb = new SolidBrush(C_TEXT_DARK))
+                    {
+                        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                        e.Graphics.FillPath(br, path);
+                        e.Graphics.DrawPath(pen, path);
+                        e.Graphics.DrawString("Cetak", fn, tb, bRect, new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center });
+                    }
+                }
+                else
+                {
+                    using (var fn = new Font("Segoe UI", 9F))
+                    using (var tb = new SolidBrush(C_TEXT_MUTED))
+                        e.Graphics.DrawString("—", fn, tb, e.CellBounds, new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center });
+                }
+            }
+            else if (e.ColumnIndex == dgvSetorPanen.Columns["colSetorAksi"].Index)
+            {
+                if (CanCancelSetoranRow(e.RowIndex))
+                {
+                    int btnW = 78, btnH = 25;
+                    int bx = e.CellBounds.X + (e.CellBounds.Width - btnW) / 2;
+                    int by = e.CellBounds.Y + (e.CellBounds.Height - btnH) / 2;
+                    var bRect = new Rectangle(bx, by, btnW, btnH);
+                    using (var path = RoundedPath(bRect, 7))
+                    using (var br = new SolidBrush(Color.White))
+                    using (var pen = new Pen(C_DARK_BORDER, 1.1f))
+                    using (var fn = new Font("Segoe UI", 8F, FontStyle.Bold))
+                    using (var tb = new SolidBrush(C_TEXT_DARK))
+                    {
+                        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                        e.Graphics.FillPath(br, path);
+                        e.Graphics.DrawPath(pen, path);
+                        e.Graphics.DrawString("Batalkan", fn, tb, bRect, new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center });
+                    }
+                }
+                else
+                {
+                    using (var fn = new Font("Segoe UI", 9F))
+                    using (var tb = new SolidBrush(C_TEXT_MUTED))
+                        e.Graphics.DrawString("—", fn, tb, e.CellBounds, new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center });
+                }
+            }
             e.Handled = true;
+        }
+
+        private bool CanCancelSetoranRow(int rowIndex)
+        {
+            if (rowIndex < 0 || currentUser == null || (currentUser.IdRole != 1 && currentUser.IdRole != 2)) return false;
+            DataGridViewRow row = dgvSetorPanen.Rows[rowIndex];
+            if (row.IsNewRow || Convert.ToString(row.Cells["colSetorStatus"].Value) != "Di Gudang") return false;
+            if (currentUser.IdRole == 1) return true;
+            int creatorId;
+            DateTime entryDate;
+            if (!int.TryParse(Convert.ToString(row.Cells["colSetorPetugasId"].Value), out creatorId) || creatorId != currentUser.IdPengguna) return false;
+            string rawDate = Convert.ToString(row.Cells["colSetorTanggalRaw"].Value);
+            return DateTime.TryParse(rawDate, CultureInfo.InvariantCulture, DateTimeStyles.None, out entryDate) && entryDate.Date == DateTime.Today;
+        }
+
+        private void DgvSetor_CellClick(object sender, DataGridViewCellEventArgs e)
+        {
+            if (e.RowIndex < 0) return;
+            if (e.ColumnIndex == dgvSetorPanen.Columns["colSetorNota"].Index)
+            {
+                if (Convert.ToString(dgvSetorPanen.Rows[e.RowIndex].Cells["colSetorStatus"].Value) != "Batal")
+                    CetakNotaPanen(e.RowIndex);
+                return;
+            }
+            if (e.ColumnIndex != dgvSetorPanen.Columns["colSetorAksi"].Index || !CanCancelSetoranRow(e.RowIndex)) return;
+            DataGridViewRow row = dgvSetorPanen.Rows[e.RowIndex];
+            int id = Convert.ToInt32(row.Cells["colSetorId"].Value);
+            string no = Convert.ToString(row.Cells["colSetorNoTrx"].Value);
+            string tgl = Convert.ToString(row.Cells["colSetorTanggalRaw"].Value);
+            string petani = Convert.ToString(row.Cells["colSetorPetani"].Value);
+            string komoditas = Convert.ToString(row.Cells["colSetorProduk"].Value);
+            string berat = Convert.ToString(row.Cells["colSetorBerat"].Value);
+            OpenModalBatalTransaksi(id, petani, komoditas, berat, "-", tgl, no);
         }
 
         private void PopulateSetorDropdowns()
@@ -1440,7 +1864,8 @@ namespace AGRIVA
                     {
                         Id = komoditas.IdKomoditas,
                         Name = komoditas.NamaKomoditas,
-                        Price = komoditas.HargaPerKg
+                        Price = komoditas.HargaPerKg,
+                        PriceUpdatedAt = ParsePriceUpdatedAt(komoditas.TanggalUpdateHarga)
                     });
                 }
 
@@ -1450,13 +1875,25 @@ namespace AGRIVA
                     {
                         Id = kualitas.IdKualitas,
                         Name = kualitas.NamaKualitas,
-                        Penalty = kualitas.PersenPenalti
+                        Penalty = Convert.ToDecimal(kualitas.PersenPenalti)
                     });
                 }
 
                 if (cmbSetorKualitas.Items.Count > 0) cmbSetorKualitas.SelectedIndex = 0;
             }
             catch { }
+        }
+
+        private static DateTime? ParsePriceUpdatedAt(string rawValue)
+        {
+            if (string.IsNullOrWhiteSpace(rawValue)) return null;
+
+            DateTime parsed;
+            if (DateTime.TryParse(rawValue, CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out parsed) ||
+                DateTime.TryParse(rawValue, CultureInfo.CurrentCulture, DateTimeStyles.AssumeLocal, out parsed))
+                return parsed;
+
+            return null;
         }
 
         private void CalculateSetorTotal()
@@ -1468,27 +1905,52 @@ namespace AGRIVA
             {
                 lblSetorTotalValue.Text = "Rp";
                 lblSetorTotalHelp.Text = "Pilih produk panen dan kualitas untuk melihat harga";
-                calculatedTotal = 0;
+                lblSetorTotalHelp.ForeColor = C_TEXT_MUTED;
+                calculatedTotal = 0m;
+                currentHargaKg = 0m;
+                currentPenalti = 0m;
                 return;
             }
 
             currentHargaKg = selProd.Price;
-            currentPenalti = selKual != null ? selKual.Penalty : 0;
-            double hargaBersih = currentHargaKg * (1.0 - (currentPenalti / 100.0));
+            currentPenalti = selKual != null ? selKual.Penalty : 0m;
+            decimal hargaBersih = currentHargaKg * (1m - (currentPenalti / 100m));
 
-            double berat = 0;
+            decimal berat;
             string beratTxt = txtSetorBerat.Text.Replace(",", ".").Trim();
-            if (double.TryParse(beratTxt, NumberStyles.Any, CultureInfo.InvariantCulture, out berat) && berat > 0)
+            bool beratValid = decimal.TryParse(beratTxt, NumberStyles.Number, CultureInfo.InvariantCulture, out berat) && berat > 0m;
+            bool hargaBelumDiperbarui = !PricingFreshness.IsUpdatedToday(selProd.PriceUpdatedAt, DateTime.Today);
+
+            if (beratValid)
             {
-                calculatedTotal = berat * hargaBersih;
+                // Preview menggunakan strategi yang sama dengan penyimpanan backend:
+                // decimal dan MidpointRounding.AwayFromZero.
+                decimal beratYangDisimpan = Convert.ToDecimal(Convert.ToDouble(berat));
+                calculatedTotal = pricingStrategy.CalculateTotal(beratYangDisimpan, currentHargaKg, currentPenalti);
                 lblSetorTotalValue.Text = "Rp " + calculatedTotal.ToString("N0", new CultureInfo("id-ID"));
-                lblSetorTotalHelp.Text = string.Format("Harga: Rp {0:N0}/Kg (Penalti {1}%: Rp {2:N0}/Kg)", currentHargaKg, currentPenalti, hargaBersih);
+                lblSetorTotalHelp.Text = string.Format(CultureInfo.GetCultureInfo("id-ID"),
+                    "Harga: Rp {0:N0}/Kg (Penalti {1:N0}%: Rp {2:N0}/Kg)",
+                    currentHargaKg, currentPenalti, hargaBersih);
             }
             else
             {
                 lblSetorTotalValue.Text = "Rp";
-                lblSetorTotalHelp.Text = string.Format("Harga dasar: Rp {0:N0}/Kg — Masukkan berat (Kg) untuk hitung total", currentHargaKg);
-                calculatedTotal = 0;
+                lblSetorTotalHelp.Text = string.Format(CultureInfo.GetCultureInfo("id-ID"),
+                    "Harga dasar: Rp {0:N0}/Kg — Masukkan berat (Kg) untuk hitung total", currentHargaKg);
+                calculatedTotal = 0m;
+            }
+
+            if (hargaBelumDiperbarui)
+            {
+                string tanggalTerakhir = selProd.PriceUpdatedAt.HasValue
+                    ? selProd.PriceUpdatedAt.Value.ToString("dd/MM/yyyy HH:mm", CultureInfo.GetCultureInfo("id-ID"))
+                    : "belum tercatat";
+                lblSetorTotalHelp.Text = "Harga belum diperbarui hari ini • terakhir: " + tanggalTerakhir;
+                lblSetorTotalHelp.ForeColor = C_ERR_RED;
+            }
+            else
+            {
+                lblSetorTotalHelp.ForeColor = C_TEXT_MUTED;
             }
         }
 
@@ -1500,7 +1962,10 @@ namespace AGRIVA
             txtSetorBerat.Text = "";
             lblSetorTotalValue.Text = "Rp";
             lblSetorTotalHelp.Text = "Pilih produk panen dan kualitas untuk melihat harga";
-            calculatedTotal = 0;
+            lblSetorTotalHelp.ForeColor = C_TEXT_MUTED;
+            calculatedTotal = 0m;
+            currentHargaKg = 0m;
+            currentPenalti = 0m;
             errSetorPetani = false;
             errSetorProduk = false;
             errSetorKualitas = false;
@@ -1537,9 +2002,12 @@ namespace AGRIVA
                     string grade = kualitasRaw.Replace("Grade ", "").Trim();
                     double berat = Convert.ToDouble(dr["berat_kg"]);
                     string beratStr = (berat % 1 == 0 ? berat.ToString("0") : berat.ToString("0.#")) + " Kg";
-                    string petugas = currentUser == null ? "-" : currentUser.NamaLengkap;
-
-                    dgvSetorPanen.Rows.Add(tglStr, petani, produk, grade, beratStr, petugas);
+                    string petugas = dr.Table.Columns.Contains("nama_petugas") ? dr["nama_petugas"].ToString() : "-";
+                    int idPanen = Convert.ToInt32(dr["id_panen"]);
+                    string noTransaksi = dr["no_transaksi"].ToString();
+                    int idPetugas = Convert.ToInt32(dr["id_petugas"]);
+                    string status = dr["nama_status"].ToString();
+                    dgvSetorPanen.Rows.Add(tglStr, petani, produk, grade, beratStr, petugas, idPanen, noTransaksi, idPetugas, status, tglRaw, "Cetak", "");
                 }
 
                 if (rowCount == 0)
@@ -1566,11 +2034,30 @@ namespace AGRIVA
             }
         }
 
+        // Grid columns are rebuilt when switching between Manifest and Laporan.
+        // Always validate the full shape before indexing a named cell/column.
+        private bool HasManifestGridColumns()
+        {
+            var names = new List<string>();
+            foreach (DataGridViewColumn column in dgvMuatanBarang.Columns)
+                names.Add(column.Name);
+            return MuatanGridContract.HasRequiredManifestColumns(names);
+        }
+
+        private bool HasReportGridColumns()
+        {
+            var names = new List<string>();
+            foreach (DataGridViewColumn column in dgvMuatanBarang.Columns)
+                names.Add(column.Name);
+            return MuatanGridContract.HasRequiredReportColumns(names);
+        }
+
         // ══════════════════════════════════════════════════════════
         // MUATAN BARANG & LAPORAN GRID
         // ══════════════════════════════════════════════════════════
         private void SetupMuatanGrid()
         {
+            _muatanMode = "laporan";
             dgvMuatanBarang.Columns.Clear();
             dgvMuatanBarang.Columns.Add(new DataGridViewTextBoxColumn { Name = "colMuatanId", HeaderText = "ID", Visible = false });
             dgvMuatanBarang.Columns.Add(new DataGridViewTextBoxColumn { Name = "colMuatanTgl", HeaderText = "Tanggal", Width = 110 });
@@ -1580,36 +2067,27 @@ namespace AGRIVA
             dgvMuatanBarang.Columns.Add(new DataGridViewTextBoxColumn { Name = "colMuatanTotal", HeaderText = "Total", Width = 130 });
             dgvMuatanBarang.Columns.Add(new DataGridViewTextBoxColumn { Name = "colMuatanStatus", HeaderText = "Status", Width = 120 });
             dgvMuatanBarang.Columns.Add(new DataGridViewTextBoxColumn { Name = "colMuatanAksi", HeaderText = "Aksi", Width = 100 });
+            dgvMuatanBarang.Columns.Add(new DataGridViewTextBoxColumn { Name = "colMuatanNoTrx", HeaderText = "Nomor Transaksi", Visible = false });
 
+            dgvMuatanBarang.CellPainting -= DgvMuatan_CellPainting;
+            dgvMuatanBarang.CellPainting -= DgvMuatanBarang_CellPainting;
             dgvMuatanBarang.CellPainting += DgvMuatan_CellPainting;
+
+            dgvMuatanBarang.CellClick -= DgvMuatan_CellClick;
+            dgvMuatanBarang.CellClick -= DgvMuatanBarang_CellClick;
             dgvMuatanBarang.CellClick += DgvMuatan_CellClick;
-            dgvMuatanBarang.CellMouseEnter += (s, e) =>
-            {
-                if (_muatanMode == "laporan" && dgvMuatanBarang.Columns.Contains("colMuatanAksi"))
-                {
-                    if (e.RowIndex >= 0 && e.ColumnIndex == dgvMuatanBarang.Columns["colMuatanAksi"].Index)
-                    {
-                        string st = dgvMuatanBarang.Rows[e.RowIndex].Cells["colMuatanStatus"].Value?.ToString();
-                        if (st == "Di Gudang") dgvMuatanBarang.Cursor = Cursors.Hand;
-                        else dgvMuatanBarang.Cursor = Cursors.Default;
-                    }
-                    else dgvMuatanBarang.Cursor = Cursors.Default;
-                }
-                else if (_muatanMode == "muatan" && dgvMuatanBarang.Columns.Contains("colMuatanCheck"))
-                {
-                    if (e.RowIndex >= 0 && e.ColumnIndex == dgvMuatanBarang.Columns["colMuatanCheck"].Index)
-                        dgvMuatanBarang.Cursor = Cursors.Hand;
-                    else
-                        dgvMuatanBarang.Cursor = Cursors.Default;
-                }
-                else dgvMuatanBarang.Cursor = Cursors.Default;
-            };
+
+            dgvMuatanBarang.CellContentClick -= DgvMuatanBarang_CellContentClick;
+            dgvMuatanBarang.CellValueChanged -= DgvMuatanBarang_CellValueChanged;
+            dgvMuatanBarang.CurrentCellDirtyStateChanged -= DgvMuatanBarang_CurrentCellDirtyStateChanged;
+            dgvMuatanBarang.CellMouseEnter -= DgvMuatanBarang_CellMouseEnter;
+            dgvMuatanBarang.CellMouseEnter += DgvMuatanBarang_CellMouseEnter;
         }
 
         private void DgvMuatan_CellPainting(object sender, DataGridViewCellPaintingEventArgs e)
         {
-            if (_muatanMode != "laporan") return;
-            if (e.RowIndex < 0) return;
+            if (_muatanMode != "laporan" || !HasReportGridColumns()) return;
+            if (e.RowIndex < 0 || e.ColumnIndex < 0 || e.ColumnIndex >= dgvMuatanBarang.Columns.Count) return;
             Color rowBg = (e.RowIndex % 2 == 0) ? Color.FromArgb(250, 244, 230) : Color.White;
             if ((e.State & DataGridViewElementStates.Selected) != 0) rowBg = Color.FromArgb(242, 237, 224);
 
@@ -1697,7 +2175,7 @@ namespace AGRIVA
 
         private void DgvMuatan_CellClick(object sender, DataGridViewCellEventArgs e)
         {
-            if (_muatanMode != "laporan" || !dgvMuatanBarang.Columns.Contains("colMuatanAksi")) return;
+            if (_muatanMode != "laporan" || !HasReportGridColumns()) return;
             if (e.RowIndex >= 0 && e.ColumnIndex == dgvMuatanBarang.Columns["colMuatanAksi"].Index)
             {
                 string st = dgvMuatanBarang.Rows[e.RowIndex].Cells["colMuatanStatus"].Value?.ToString();
@@ -1710,18 +2188,22 @@ namespace AGRIVA
                     string total = dgvMuatanBarang.Rows[e.RowIndex].Cells["colMuatanTotal"].Value?.ToString();
                     string tgl = dgvMuatanBarang.Rows[e.RowIndex].Cells["colMuatanTgl"].Value?.ToString();
 
-                    OpenModalBatalTransaksi(idPanen, petani, komoditas, berat, total, tgl);
+                    string noTransaksi = dgvMuatanBarang.Rows[e.RowIndex].Cells["colMuatanNoTrx"].Value?.ToString();
+                    OpenModalBatalTransaksi(idPanen, petani, komoditas, berat, total, tgl, noTransaksi);
                 }
             }
         }
 
-        private void OpenModalBatalTransaksi(int idPanen, string petani, string komoditas, string berat, string total, string tgl)
+        private void OpenModalBatalTransaksi(int idPanen, string petani, string komoditas, string berat, string total, string tgl, string noTransaksi)
         {
             _selectedBatalPanenId = idPanen;
-            _selectedBatalNoTrx = $"STR-{DateTime.Now.ToString("yyyyMMdd")}-{idPanen:D3}";
+            _selectedBatalNoTrx = string.IsNullOrWhiteSpace(noTransaksi) ? "TRX-" + idPanen.ToString("D6") : noTransaksi;
 
             lblBatalTrxNo.Text = _selectedBatalNoTrx;
-            lblBatalTrxTgl.Text = DateTime.Now.ToString("d MMMM yyyy", new CultureInfo("id-ID"));
+            DateTime tanggalTransaksi;
+            lblBatalTrxTgl.Text = DateTime.TryParse(tgl, CultureInfo.InvariantCulture, DateTimeStyles.None, out tanggalTransaksi)
+                ? tanggalTransaksi.ToString("d MMMM yyyy", new CultureInfo("id-ID"))
+                : tgl;
             lblBatalPetani.Text = petani;
             lblBatalDetail.Text = $"{komoditas}  {berat}";
             lblBatalTotal.Text = total;
@@ -1742,10 +2224,18 @@ namespace AGRIVA
 
             try
             {
-                panenController.Batalkan(_selectedBatalPanenId);
+                string alasan = txtAlasanBatal.Text;
+                if (string.IsNullOrWhiteSpace(alasan))
+                {
+                    MessageBox.Show("Alasan pembatalan wajib diisi.", "Validasi Pembatalan", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    txtAlasanBatal.Focus();
+                    return;
+                }
+                panenController.Batalkan(_selectedBatalPanenId, alasan, currentUser);
 
                 CloseModalBatal();
-                LoadMuatanData();
+                LoadSetorData();
+                if (currentUser != null && currentUser.IdRole == 1) LoadMuatanData();
                 LoadDashboardStats();
                 ShowToast("Transaksi Berhasil Dibatalkan", $"{_selectedBatalNoTrx} telah dibatalkan");
             }
@@ -1757,43 +2247,53 @@ namespace AGRIVA
 
         private void LoadMuatanData()
         {
+            // Reporting is Admin-only. The shipping manifest for Supir is loaded
+            // separately by LoadMuatanBarangData and must not call this method.
+            if (currentUser == null || currentUser.IdRole != 1 || currentUser.IsAktif != 1) return;
+            if (_muatanMode != "laporan" || !HasReportGridColumns()) return;
             try
             {
                 dgvMuatanBarang.Rows.Clear();
                 int totalCount = 0;
-                double totalBerat = 0;
-                double totalUang = 0;
+                decimal totalBerat = 0m;
+                decimal totalUang = 0m;
 
                 string statusFilter = cmbMuatanStatus.SelectedItem?.ToString() ?? "Semua Status";
                 DateTime dari = dtpMuatanDari.Value.Date;
-                DateTime sampai = dtpMuatanSampai.Value.Date.AddDays(1).AddSeconds(-1);
+                DateTime sampai = dtpMuatanSampai.Value.Date;
+                int? idStatusFilter = null;
+                if (statusFilter == "Di Gudang") idStatusFilter = 1;
+                else if (statusFilter == "Dikirim") idStatusFilter = 2;
+                else if (statusFilter == "Batal") idStatusFilter = 3;
 
-                DataTable dataLaporan = panenController.AmbilDataLaporan();
+                // Filter tanggal/status dijalankan pada repository melalui service layer,
+                // sehingga UI tidak perlu menarik seluruh histori transaksi ke memori.
+                DataTable dataLaporan = panenController.AmbilDataLaporan(currentUser, dari, sampai, idStatusFilter);
                 foreach (DataRow dr in dataLaporan.Rows)
                 {
                     int id = Convert.ToInt32(dr["id_panen"]);
                     string tglRaw = dr["tgl_masuk"].ToString();
                     DateTime dt;
-                    if (!DateTime.TryParse(tglRaw, CultureInfo.InvariantCulture, DateTimeStyles.None, out dt))
-                        DateTime.TryParse(tglRaw, out dt);
+                    if (!DateTime.TryParse(tglRaw, CultureInfo.InvariantCulture, DateTimeStyles.None, out dt) &&
+                        !DateTime.TryParse(tglRaw, out dt)) continue;
 
                     string status = dr["nama_status"].ToString();
                     if (status == "Belum Muat") status = "Di Gudang";
-                    else if (status == "Sudah Muat") status = "Terkirim";
-                    if (statusFilter != "Semua Status" && status != statusFilter) continue;
+                    else if (status == "Sudah Muat" || status == "Terkirim") status = "Dikirim";
+                    else if (status == "Dibatalkan") status = "Batal";
 
                     string tglStr = dt.ToString("dd/MM/yy");
                     string petani = dr["nama_petani"].ToString();
                     string komoditas = dr["nama_komoditas"].ToString();
-                    double berat = Convert.ToDouble(dr["berat_kg"]);
-                    double total = Convert.ToDouble(dr["total_uang"]);
+                    decimal berat = Convert.ToDecimal(dr["berat_kg"], CultureInfo.InvariantCulture);
+                    decimal total = Convert.ToDecimal(dr["total_uang"], CultureInfo.InvariantCulture);
 
                     totalCount++;
                     totalBerat += berat;
                     totalUang += total;
                     string beratStr = (berat % 1 == 0 ? berat.ToString("0") : berat.ToString("0.#")) + " Kg";
                     string totalStr = "Rp " + total.ToString("N0", new CultureInfo("id-ID"));
-                    dgvMuatanBarang.Rows.Add(id, tglStr, petani, komoditas, beratStr, totalStr, status, "");
+                    dgvMuatanBarang.Rows.Add(id, tglStr, petani, komoditas, beratStr, totalStr, status, "", dr["no_transaksi"].ToString());
                 }
 
                 lblMuatanSummaryJumlah.Text = $"Jumlah: {totalCount:D2} Transaksi";
@@ -1827,37 +2327,39 @@ namespace AGRIVA
 
         private void DoExportMuatanCsv()
         {
-            try
+            if (currentUser == null || currentUser.IdRole != 1)
             {
-                var sb = new StringBuilder();
-                sb.AppendLine("No,Tanggal,Petani,Muatan,Berat,Total,Status");
-
-                int no = 1;
-                foreach (DataGridViewRow row in dgvMuatanBarang.Rows)
-                {
-                    if (row.IsNewRow) continue;
-                    string tgl = row.Cells["colMuatanTgl"].Value?.ToString();
-                    string petani = row.Cells["colMuatanPetani"].Value?.ToString();
-                    string muatan = row.Cells["colMuatanKomoditas"].Value?.ToString();
-                    string berat = row.Cells["colMuatanBerat"].Value?.ToString();
-                    string total = row.Cells["colMuatanTotal"].Value?.ToString()?.Replace("Rp ", "")?.Replace(".", "");
-                    string status = row.Cells["colMuatanStatus"].Value?.ToString();
-
-                    sb.AppendLine($"{no++},{tgl},\"{petani}\",\"{muatan}\",\"{berat}\",{total},\"{status}\"");
-                }
-
-                string backupDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Backups");
-                if (!Directory.Exists(backupDir)) Directory.CreateDirectory(backupDir);
-
-                string timestamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
-                string destFile = Path.Combine(backupDir, $"laporan_transaksi_{timestamp}.csv");
-                File.WriteAllText(destFile, sb.ToString(), Encoding.UTF8);
-
-                ShowToast("File CSV Telah Diunduh", $"File tersimpan di folder Backups");
+                MessageBox.Show("Hanya Admin yang dapat mengekspor laporan.", "Akses Ditolak", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
             }
-            catch (Exception ex)
+
+            int? idStatusFilter = null;
+            string statusFilter = cmbMuatanStatus.SelectedItem?.ToString() ?? "Semua Status";
+            if (statusFilter == "Di Gudang") idStatusFilter = 1;
+            else if (statusFilter == "Dikirim") idStatusFilter = 2;
+            else if (statusFilter == "Batal") idStatusFilter = 3;
+
+            using (var dialog = new SaveFileDialog())
             {
-                MessageBox.Show("Gagal mengekspor CSV: " + ex.Message);
+                dialog.Title = "Ekspor Laporan AGRIVA";
+                dialog.Filter = "CSV UTF-8 (*.csv)|*.csv";
+                dialog.DefaultExt = "csv";
+                dialog.AddExtension = true;
+                dialog.OverwritePrompt = true;
+                dialog.FileName = "laporan_transaksi_" + DateTime.Now.ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture) + ".csv";
+                dialog.InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+
+                try
+                {
+                    int exported = panenController.EksporLaporanCsv(dialog.FileName, dtpMuatanDari.Value.Date,
+                        dtpMuatanSampai.Value.Date, idStatusFilter);
+                    ShowToast("Ekspor CSV Berhasil", exported + " transaksi diekspor sesuai filter laporan");
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show("Gagal mengekspor CSV: " + ex.Message, "Ekspor Laporan", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
             }
         }
 
@@ -1904,12 +2406,12 @@ namespace AGRIVA
 
             using (var path = RoundedPath(pillRect, 13))
             {
-                if (status == "Terkirim")
+                if (status == "Dikirim" || status == "Terkirim")
                 {
                     using (var br = new SolidBrush(C_BADGE_AK_BG)) g.FillPath(br, path);
                     using (var tb = new SolidBrush(Color.White))
                     using (var fn = new Font("Segoe UI", 8.5F, FontStyle.Bold))
-                        g.DrawString("Terkirim", fn, tb, pillRect, new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center });
+                        g.DrawString("Dikirim", fn, tb, pillRect, new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center });
                 }
                 else if (status == "Di Gudang")
                 {
@@ -1918,13 +2420,13 @@ namespace AGRIVA
                     using (var fn = new Font("Segoe UI", 8.5F, FontStyle.Bold))
                         g.DrawString("Di Gudang", fn, tb, pillRect, new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center });
                 }
-                else // Dibatalkan
+                else // Batal
                 {
                     using (var br = new SolidBrush(C_BADGE_TK_BG)) g.FillPath(br, path);
                     using (var pen = new Pen(C_BADGE_TK_BD, 1.2f)) g.DrawPath(pen, path);
                     using (var tb = new SolidBrush(C_TEXT_MUTED))
                     using (var fn = new Font("Segoe UI", 8.5F, FontStyle.Bold))
-                        g.DrawString("Dibatalkan", fn, tb, pillRect, new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center });
+                        g.DrawString("Batal", fn, tb, pillRect, new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center });
                 }
             }
         }
@@ -2054,8 +2556,8 @@ namespace AGRIVA
             }
             catch
             {
-                statPetaniAktif = 8;
-                statStokKg = 2580;
+                statPetaniAktif = 0;
+                statStokKg = 0;
                 statTransaksi = 0;
             }
 
@@ -2072,6 +2574,8 @@ namespace AGRIVA
             pnlModalProdukCard.Visible = false;
             pnlModalBatalCard.Visible = false;
             pnlModalUserCard.Visible = false;
+            if (pnlModalSuratJalanCard != null) pnlModalSuratJalanCard.Visible = false;
+            if (pnlModalPasswordCard != null) pnlModalPasswordCard.Visible = false;
         }
 
         private void ShowModalCard(Panel activeCard)
@@ -2292,9 +2796,9 @@ namespace AGRIVA
             if (selKualitas == null) { errSetorKualitas = true; hasErr = true; } else errSetorKualitas = false;
             pnlBoxSetorKualitas.Invalidate();
 
-            double berat = 0;
+            decimal berat = 0m;
             string beratTxt = txtSetorBerat.Text.Replace(",", ".").Trim();
-            if (string.IsNullOrWhiteSpace(beratTxt) || !double.TryParse(beratTxt, NumberStyles.Any, CultureInfo.InvariantCulture, out berat) || berat <= 0)
+            if (string.IsNullOrWhiteSpace(beratTxt) || !decimal.TryParse(beratTxt, NumberStyles.Number, CultureInfo.InvariantCulture, out berat) || berat <= 0m)
             {
                 errSetorBerat = true; hasErr = true;
             }
@@ -2310,29 +2814,46 @@ namespace AGRIVA
             CalculateSetorTotal();
             if (calculatedTotal <= 0) return;
 
-            string noTrx = "TRX-" + DateTime.Now.ToString("yyyyMMddHHmmss");
+            var panenBaru = new Panen
+            {
+                // Nomor transaksi dibuat berurutan oleh repository dalam transaksi database.
+                NoTransaksi = null,
+                IdPetani = selPetani.Id,
+                IdKomoditas = selProduk.Id,
+                IdKualitas = selKualitas.Id,
+                IdPetugas = currentUser == null ? 0 : currentUser.IdPengguna,
+                IdStatusBarang = 1,
+                BeratKg = Convert.ToDouble(berat),
+                HargaSaatTransaksi = Convert.ToDouble(currentHargaKg),
+                PersenPenalti = Convert.ToDouble(currentPenalti),
+                TotalUang = Convert.ToDouble(calculatedTotal)
+            };
             try
             {
-                panenController.Simpan(new Panen
+                panenController.Simpan(panenBaru, false);
+                FinishSavePanen(selProduk.Name);
+            }
+            catch (HargaBasiException hargaBasi)
+            {
+                Panen nilaiTerbaru = hargaBasi.PanenDihitungUlang;
+                string tanggalHarga = hargaBasi.Snapshot == null || !hargaBasi.Snapshot.TanggalUpdateHarga.HasValue
+                    ? "Belum tercatat"
+                    : hargaBasi.Snapshot.TanggalUpdateHarga.Value.ToString("dd MMMM yyyy HH:mm", new CultureInfo("id-ID"));
+                string alasanKonfirmasi = hargaBasi.BelumDiperbaruiHariIni
+                    ? "Harga belum diperbarui hari ini (terakhir: " + tanggalHarga + ").\n"
+                    : "Harga/penalti berubah sejak form dibuka.\n";
+                string pesan = string.Format(CultureInfo.GetCultureInfo("id-ID"),
+                    alasanKonfirmasi + "Harga yang akan dipakai: Rp {0:N0}/Kg\nPenalti: {1:N0}%\nTotal terbaru: Rp {2:N0}\n\nGunakan nilai ini dan simpan transaksi?",
+                    nilaiTerbaru.HargaSaatTransaksi, nilaiTerbaru.PersenPenalti, nilaiTerbaru.TotalUang);
+                if (MessageBox.Show(pesan, "Konfirmasi Harga Terbaru", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
                 {
-                    NoTransaksi = noTrx,
-                    IdPetani = selPetani.Id,
-                    IdKomoditas = selProduk.Id,
-                    IdKualitas = selKualitas.Id,
-                    // Mengikuti nilai default yang digunakan aplikasi sebelum refactoring.
-                    IdPetugas = 1,
-                    IdStatusBarang = 1,
-                    BeratKg = berat,
-                    HargaSaatTransaksi = currentHargaKg,
-                    PersenPenalti = currentPenalti,
-                    TotalUang = calculatedTotal
-                });
-
-                ResetSetorForm();
-                LoadSetorData();
-                LoadMuatanData();
-                LoadDashboardStats();
-                ShowToast("Data Berhasil Disimpan", $"Setoran panen {selProduk.Name} berhasil dicatat");
+                    try
+                    {
+                        panenController.Simpan(nilaiTerbaru, true);
+                        FinishSavePanen(selProduk.Name);
+                    }
+                    catch (Exception ex) { MessageBox.Show("Gagal menyimpan setoran: " + ex.Message); }
+                }
             }
             catch (Exception ex)
             {
@@ -2340,30 +2861,149 @@ namespace AGRIVA
             }
         }
 
+        private void CetakNotaPanen(int rowIndex)
+        {
+            if (currentUser == null || (currentUser.IdRole != 1 && currentUser.IdRole != 2))
+            {
+                MessageBox.Show("Role Anda tidak memiliki izin mencetak nota panen.", "Akses Ditolak", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            if (rowIndex < 0 || rowIndex >= dgvSetorPanen.Rows.Count) return;
+
+            try
+            {
+                int idPanen = Convert.ToInt32(dgvSetorPanen.Rows[rowIndex].Cells["colSetorId"].Value);
+                NotaPanen nota = panenController.AmbilNota(idPanen);
+                using (var document = new PrintDocument())
+                {
+                    document.DocumentName = "Nota " + nota.NoTransaksi;
+                    document.DefaultPageSettings.Margins = new Margins(34, 34, 30, 30);
+                    try { document.DefaultPageSettings.PaperSize = new PaperSize("A5 AGRIVA", 583, 827); }
+                    catch { /* Gunakan ukuran kertas default driver printer jika A5 khusus tidak didukung. */ }
+                    document.PrintPage += (sender, args) => RenderNotaPanen(args, nota);
+
+                    using (var dialog = new PrintDialog())
+                    {
+                        dialog.Document = document;
+                        dialog.UseEXDialog = true;
+                        if (dialog.ShowDialog(this) == DialogResult.OK) document.Print();
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Gagal mencetak nota: " + ex.Message, "Cetak Nota", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
+        private static void RenderNotaPanen(PrintPageEventArgs args, NotaPanen nota)
+        {
+            Graphics g = args.Graphics;
+            Rectangle bounds = args.MarginBounds;
+            float y = bounds.Top;
+            float left = bounds.Left;
+            float right = bounds.Right;
+            CultureInfo id = new CultureInfo("id-ID");
+
+            using (var title = new Font("Segoe UI", 16F, FontStyle.Bold))
+            using (var subtitle = new Font("Segoe UI", 9F, FontStyle.Bold))
+            using (var regular = new Font("Segoe UI", 9F, FontStyle.Regular))
+            using (var bold = new Font("Segoe UI", 9F, FontStyle.Bold))
+            using (var small = new Font("Segoe UI", 8F, FontStyle.Regular))
+            using (var brush = new SolidBrush(Color.Black))
+            using (var line = new Pen(Color.Black, 1F))
+            {
+                DrawReceiptText(g, "AGRIVA", title, brush, left, y, right - left, 27, StringAlignment.Center);
+                y += 29;
+                DrawReceiptText(g, "NOTA PENERIMAAN HASIL PANEN", subtitle, brush, left, y, right - left, 18, StringAlignment.Center);
+                y += 23;
+                g.DrawLine(line, left, y, right, y);
+                y += 10;
+
+                DrawReceiptPair(g, "No. Transaksi", nota.NoTransaksi, regular, bold, brush, left, right, ref y);
+                DrawReceiptPair(g, "Tanggal", nota.TanggalMasuk.ToString("dd MMMM yyyy HH:mm", id), regular, bold, brush, left, right, ref y);
+                DrawReceiptPair(g, "Petani", nota.NamaPetani, regular, bold, brush, left, right, ref y);
+                if (!string.IsNullOrWhiteSpace(nota.DesaPetani)) DrawReceiptPair(g, "Desa", nota.DesaPetani, regular, bold, brush, left, right, ref y);
+                if (!string.IsNullOrWhiteSpace(nota.TeleponPetani)) DrawReceiptPair(g, "Telepon", nota.TeleponPetani, regular, bold, brush, left, right, ref y);
+
+                y += 5;
+                g.DrawLine(line, left, y, right, y);
+                y += 10;
+                DrawReceiptPair(g, "Komoditas", nota.NamaKomoditas, regular, bold, brush, left, right, ref y);
+                DrawReceiptPair(g, "Kualitas", nota.NamaKualitas, regular, bold, brush, left, right, ref y);
+                DrawReceiptPair(g, "Berat", nota.BeratKg.ToString("0.###", id) + " kg", regular, bold, brush, left, right, ref y);
+                DrawReceiptPair(g, "Harga dasar/kg", "Rp " + nota.HargaSaatTransaksi.ToString("N0", id), regular, bold, brush, left, right, ref y);
+                DrawReceiptPair(g, "Penalti kualitas", nota.PersenPenalti.ToString("0.##", id) + "%", regular, bold, brush, left, right, ref y);
+
+                y += 5;
+                g.DrawLine(line, left, y, right, y);
+                y += 10;
+                DrawReceiptText(g, "TOTAL DITERIMA", bold, brush, left, y, (right - left) * 0.48F, 22, StringAlignment.Near);
+                DrawReceiptText(g, "Rp " + nota.TotalUang.ToString("N0", id), title, brush, left + (right - left) * 0.45F, y - 2, (right - left) * 0.55F, 26, StringAlignment.Far);
+                y += 36;
+                g.DrawLine(line, left, y, right, y);
+                y += 12;
+                DrawReceiptText(g, "Petugas: " + nota.NamaPetugas, small, brush, left, y, right - left, 16, StringAlignment.Near);
+                y += 28;
+                DrawReceiptText(g, "Petugas Koperasi", small, brush, left, y, (right - left) / 2F, 16, StringAlignment.Center);
+                DrawReceiptText(g, "Petani", small, brush, left + (right - left) / 2F, y, (right - left) / 2F, 16, StringAlignment.Center);
+                y += 66;
+                DrawReceiptText(g, "Terima kasih telah menyetorkan hasil panen.", small, brush, left, y, right - left, 18, StringAlignment.Center);
+                DrawReceiptText(g, "Nota ini merupakan bukti pencatatan transaksi AGRIVA.", small, brush, left, y + 17, right - left, 18, StringAlignment.Center);
+            }
+            args.HasMorePages = false;
+        }
+
+        private static void DrawReceiptPair(Graphics graphics, string label, string value, Font normal, Font bold, Brush brush, float left, float right, ref float y)
+        {
+            DrawReceiptText(graphics, label, normal, brush, left, y, 112, 19, StringAlignment.Near);
+            DrawReceiptText(graphics, ": " + (value ?? "-"), bold, brush, left + 112, y, right - left - 112, 19, StringAlignment.Near);
+            y += 21;
+        }
+
+        private static void DrawReceiptText(Graphics graphics, string text, Font font, Brush brush, float x, float y, float width, float height, StringAlignment alignment)
+        {
+            using (var format = new StringFormat { Alignment = alignment, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter })
+                graphics.DrawString(text ?? string.Empty, font, brush, new RectangleF(x, y, width, height), format);
+        }
+
         // ══════════════════════════════════════════════════════════
         // BACKUP & TOAST
         // ══════════════════════════════════════════════════════════
         private void DoBackupDatabase()
         {
-            try
+            if (currentUser == null || currentUser.IdRole != 1)
             {
-                string dbSource = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "agriva.db");
-                string backupDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Backups");
-                if (!Directory.Exists(backupDir)) Directory.CreateDirectory(backupDir);
+                MessageBox.Show("Hanya Admin yang dapat membuat backup database.", "Akses Ditolak", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
 
-                string timestamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
-                string destFile = Path.Combine(backupDir, "agriva_backup_" + timestamp + ".db");
-
-                if (File.Exists(dbSource))
+            using (var dialog = new SaveFileDialog())
+            {
+                dialog.Title = "Backup Database AGRIVA";
+                dialog.Filter = "SQLite Database (*.db)|*.db";
+                dialog.DefaultExt = "db";
+                dialog.AddExtension = true;
+                dialog.OverwritePrompt = false;
+                dialog.FileName = "agriva_backup_" + DateTime.Now.ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture) + ".db";
+                dialog.InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                if (File.Exists(dialog.FileName))
                 {
-                    File.Copy(dbSource, destFile, true);
+                    MessageBox.Show("File backup tersebut sudah ada. Pilih nama atau lokasi lain agar backup lama tidak tertimpa.",
+                        "File Backup Sudah Ada", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
                 }
 
-                ShowToast("Data Berhasil Disimpan", "File cadangan sudah diunduh ke komputer");
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show("Backup gagal: " + ex.Message, "Peringatan", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                try
+                {
+                    new BackupController().BackupDatabase(Koneksi.DatabasePath, dialog.FileName, currentUser);
+                    ShowToast("Backup Berhasil", "Salinan database telah diverifikasi dan disimpan");
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show("Backup gagal: " + ex.Message, "Peringatan", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
             }
         }
 
@@ -2451,15 +3091,17 @@ namespace AGRIVA
 
         private void TerapkanHakAkses()
         {
-            string peran = currentUser == null ? "" : (currentUser.Peran ?? "");
-            bool admin = string.Equals(peran, "Admin", StringComparison.OrdinalIgnoreCase);
-            bool supir = string.Equals(peran, "Supir", StringComparison.OrdinalIgnoreCase);
+            int role = currentUser == null ? 0 : currentUser.IdRole;
+            bool admin = role == 1;
+            bool gudang = role == 2;
+            bool supir = role == 3;
 
-            // Petugas Gudang dapat mengelola proses operasional; Supir hanya melihat dashboard dan muatan.
-            btnNavPetani.Visible = !supir;
-            btnNavProdukPanen.Visible = !supir;
-            btnNavSetorPanen.Visible = !supir;
-            btnNavLaporan.Visible = !supir;
+            btnNavDashboard.Visible = admin || gudang;
+            btnNavPetani.Visible = admin || gudang;
+            btnNavProdukPanen.Visible = admin;
+            btnNavSetorPanen.Visible = admin || gudang;
+            btnNavMuatanBarang.Visible = admin || supir;
+            btnNavLaporan.Visible = admin;
             btnNavManajemenUser.Visible = admin;
             btnBackupDatabase.Visible = admin;
         }
@@ -2517,11 +3159,24 @@ namespace AGRIVA
             btnSetorKosongkan.Click += (s, e) => ResetSetorForm();
             btnSetorSimpan.Click += BtnSetorSimpan_Click;
 
-            // Muatan Barang events
-            cmbMuatanStatus.SelectedIndexChanged += (s, e) => LoadMuatanData();
-            dtpMuatanDari.ValueChanged += (s, e) => LoadMuatanData();
-            dtpMuatanSampai.ValueChanged += (s, e) => LoadMuatanData();
-            btnMuatanEksporCsv.Click += (s, e) => DoExportMuatanCsv();
+            // These filters belong to the Admin-only report view. They are also
+            // initialized during Form load, so guard them before calling GetLaporan.
+            cmbMuatanStatus.SelectedIndexChanged += (s, e) =>
+            {
+                if (currentUser != null && currentUser.IdRole == 1 && _muatanMode == "laporan") LoadMuatanData();
+            };
+            dtpMuatanDari.ValueChanged += (s, e) =>
+            {
+                if (currentUser != null && currentUser.IdRole == 1 && _muatanMode == "laporan") LoadMuatanData();
+            };
+            dtpMuatanSampai.ValueChanged += (s, e) =>
+            {
+                if (currentUser != null && currentUser.IdRole == 1 && _muatanMode == "laporan") LoadMuatanData();
+            };
+            btnMuatanEksporCsv.Click += (s, e) =>
+            {
+                if (currentUser != null && currentUser.IdRole == 1 && _muatanMode == "laporan") DoExportMuatanCsv();
+            };
         }
 
         private void SwitchToPage(Panel page, Button navBtn)
@@ -2567,6 +3222,7 @@ namespace AGRIVA
         // ══════════════════════════════════════════════════════════
         private void SetupMuatanBarangGrid()
         {
+            _muatanMode = "muatan";
             dgvMuatanBarang.Columns.Clear();
 
             var chkCol = new DataGridViewCheckBoxColumn
@@ -2594,18 +3250,48 @@ namespace AGRIVA
             }
 
             dgvMuatanBarang.CellPainting -= DgvMuatan_CellPainting;
+            dgvMuatanBarang.CellPainting -= DgvMuatanBarang_CellPainting;
             dgvMuatanBarang.CellPainting += DgvMuatanBarang_CellPainting;
+
+            dgvMuatanBarang.CellClick -= DgvMuatan_CellClick;
+            dgvMuatanBarang.CellClick -= DgvMuatanBarang_CellClick;
+            dgvMuatanBarang.CellClick += DgvMuatanBarang_CellClick;
+
+            dgvMuatanBarang.CellContentClick -= DgvMuatanBarang_CellContentClick;
+            dgvMuatanBarang.CellContentClick += DgvMuatanBarang_CellContentClick;
             dgvMuatanBarang.CellValueChanged -= DgvMuatanBarang_CellValueChanged;
             dgvMuatanBarang.CellValueChanged += DgvMuatanBarang_CellValueChanged;
             dgvMuatanBarang.CurrentCellDirtyStateChanged -= DgvMuatanBarang_CurrentCellDirtyStateChanged;
             dgvMuatanBarang.CurrentCellDirtyStateChanged += DgvMuatanBarang_CurrentCellDirtyStateChanged;
-            dgvMuatanBarang.CellContentClick += DgvMuatanBarang_CellContentClick;
-            dgvMuatanBarang.CellClick += DgvMuatanBarang_CellClick;
+            dgvMuatanBarang.CellMouseEnter -= DgvMuatanBarang_CellMouseEnter;
+            dgvMuatanBarang.CellMouseEnter += DgvMuatanBarang_CellMouseEnter;
         }
 
-                private void DgvMuatanBarang_CellContentClick(object sender, DataGridViewCellEventArgs e)
+        private void DgvMuatanBarang_CellMouseEnter(object sender, DataGridViewCellEventArgs e)
         {
-            if (e.RowIndex >= 0 && dgvMuatanBarang.Columns.Contains("colMuatanCheck") && e.ColumnIndex == dgvMuatanBarang.Columns["colMuatanCheck"].Index)
+            if (e.RowIndex < 0 || e.ColumnIndex < 0)
+            {
+                dgvMuatanBarang.Cursor = Cursors.Default;
+                return;
+            }
+
+            string columnName = dgvMuatanBarang.Columns[e.ColumnIndex].Name;
+            if (_muatanMode == "laporan" && columnName == "colMuatanAksi" &&
+                dgvMuatanBarang.Columns.Contains("colMuatanStatus"))
+            {
+                string status = dgvMuatanBarang.Rows[e.RowIndex].Cells["colMuatanStatus"].Value?.ToString();
+                dgvMuatanBarang.Cursor = status == "Di Gudang" ? Cursors.Hand : Cursors.Default;
+                return;
+            }
+
+            dgvMuatanBarang.Cursor = _muatanMode == "muatan" && columnName == "colMuatanCheck"
+                ? Cursors.Hand : Cursors.Default;
+        }
+
+        private void DgvMuatanBarang_CellContentClick(object sender, DataGridViewCellEventArgs e)
+        {
+            if (_muatanMode == "muatan" && e.RowIndex >= 0 && HasManifestGridColumns() &&
+                e.ColumnIndex == dgvMuatanBarang.Columns["colMuatanCheck"].Index)
             {
                 dgvMuatanBarang.CommitEdit(DataGridViewDataErrorContexts.Commit);
                 UpdateMuatanDipilihSummary();
@@ -2614,7 +3300,7 @@ namespace AGRIVA
 
         private void DgvMuatanBarang_CellClick(object sender, DataGridViewCellEventArgs e)
         {
-            if (e.RowIndex >= 0 && _muatanMode == "muatan" && dgvMuatanBarang.Columns.Contains("colMuatanCheck"))
+            if (e.RowIndex >= 0 && _muatanMode == "muatan" && HasManifestGridColumns())
             {
                 // Jika user klik cell selain checkbox, toggle juga checkboxnya agar user-friendly
                 if (e.ColumnIndex != dgvMuatanBarang.Columns["colMuatanCheck"].Index)
@@ -2630,7 +3316,9 @@ namespace AGRIVA
 
         private void DgvMuatanBarang_CurrentCellDirtyStateChanged(object sender, EventArgs e)
         {
-            if (dgvMuatanBarang.IsCurrentCellDirty)
+            if (_muatanMode != "muatan" || !HasManifestGridColumns()) return;
+            if (dgvMuatanBarang.IsCurrentCellDirty && dgvMuatanBarang.CurrentCell != null &&
+                dgvMuatanBarang.CurrentCell.ColumnIndex == dgvMuatanBarang.Columns["colMuatanCheck"].Index)
             {
                 dgvMuatanBarang.CommitEdit(DataGridViewDataErrorContexts.Commit);
             }
@@ -2638,16 +3326,24 @@ namespace AGRIVA
 
         private void DgvMuatanBarang_CellValueChanged(object sender, DataGridViewCellEventArgs e)
         {
-            if (e.RowIndex >= 0 && e.ColumnIndex == dgvMuatanBarang.Columns["colMuatanCheck"].Index)
+            if (_muatanMode == "muatan" && e.RowIndex >= 0 && HasManifestGridColumns() &&
+                e.ColumnIndex == dgvMuatanBarang.Columns["colMuatanCheck"].Index)
             {
                 UpdateMuatanDipilihSummary();
             }
         }
 
+        private static string FormatManifestWeight(decimal weight)
+        {
+            return weight.ToString("#,##0.##", CultureInfo.GetCultureInfo("id-ID"));
+        }
+
         private void UpdateMuatanDipilihSummary()
         {
+            if (_muatanMode != "muatan" || !HasManifestGridColumns()) return;
+
             int selCount = 0;
-            double selBerat = 0;
+            decimal selBerat = 0m;
 
             foreach (DataGridViewRow row in dgvMuatanBarang.Rows)
             {
@@ -2655,15 +3351,23 @@ namespace AGRIVA
                 if (isChecked)
                 {
                     selCount++;
-                    string bStr = row.Cells["colMuatanBerat"].Value?.ToString() ?? "0";
-                    bStr = bStr.Replace("Kg", "").Trim();
-                    double bVal;
-                    if (double.TryParse(bStr, out bVal)) selBerat += bVal;
+                    object rawWeight = row.Cells["colMuatanBerat"].Tag;
+                    if (rawWeight != null)
+                    {
+                        selBerat += Convert.ToDecimal(rawWeight, CultureInfo.InvariantCulture);
+                    }
+                    else
+                    {
+                        string beratText = (row.Cells["colMuatanBerat"].Value?.ToString() ?? "0").Replace("Kg", "").Trim();
+                        decimal beratFallback;
+                        if (decimal.TryParse(beratText, NumberStyles.Number, CultureInfo.GetCultureInfo("id-ID"), out beratFallback))
+                            selBerat += beratFallback;
+                    }
                 }
             }
 
             lblDipilihCount.Text = $"{selCount} Barang";
-            lblDipilihBerat.Text = $"{selBerat:N0} Kg";
+            lblDipilihBerat.Text = FormatManifestWeight(selBerat) + " Kg";
 
             if (selCount > 0)
             {
@@ -2673,10 +3377,13 @@ namespace AGRIVA
 
         private void LoadMuatanBarangData()
         {
+            if (currentUser == null || (currentUser.IdRole != 1 && currentUser.IdRole != 3)) return;
+            if (_muatanMode != "muatan" || !HasManifestGridColumns()) return;
+
             try
             {
                 dgvMuatanBarang.Rows.Clear();
-                DataTable dataMuatan = panenController.AmbilDataMuatan();
+                DataTable dataMuatan = panenController.AmbilDataMuatan(currentUser);
                 foreach (DataRow dr in dataMuatan.Rows)
                 {
                     int id = Convert.ToInt32(dr["id_panen"]);
@@ -2691,7 +3398,11 @@ namespace AGRIVA
 
                     string tglFmt = dt.ToString("d MMMM yyyy", new CultureInfo("id-ID"));
                     string status = "Di Gudang";
-                    dgvMuatanBarang.Rows.Add(false, id, komoditas, petani, kualitas, $"{berat:N0} Kg", tglFmt, status);
+                    int rowIndex = dgvMuatanBarang.Rows.Add(false, id, komoditas, petani, kualitas,
+                        FormatManifestWeight(Convert.ToDecimal(berat)) + " Kg", tglFmt, status);
+                    // Keep exact REAL weight for selected-manifest summary; display formatting
+                    // must not round the business value before the shipment is created.
+                    dgvMuatanBarang.Rows[rowIndex].Cells["colMuatanBerat"].Tag = Convert.ToDecimal(dr["berat_kg"], CultureInfo.InvariantCulture);
                 }
 
                 int rowCount = dgvMuatanBarang.Rows.Count;
@@ -2700,7 +3411,24 @@ namespace AGRIVA
                     dgvMuatanBarang.Visible = false;
                     lblEmptyMuatan.Visible = true;
                     pnlMuatanTableOuter.Height = 44 + 80 + 5;
+                    dgvMuatanBarang.ScrollBars = ScrollBars.None;
                 }
+                else
+                {
+                    // A shipment can empty the manifest completely. Re-enable the grid
+                    // when a later inbound transaction appears; otherwise the empty-state
+                    // controls would remain visible for the rest of the session.
+                    dgvMuatanBarang.Visible = true;
+                    lblEmptyMuatan.Visible = false;
+                    int maxDisplayRows = 6;
+                    int displayRows = Math.Min(rowCount, maxDisplayRows);
+                    pnlMuatanTableOuter.Height = 44 + (displayRows * 50) + 5;
+                    dgvMuatanBarang.ScrollBars = rowCount > maxDisplayRows ? ScrollBars.Vertical : ScrollBars.None;
+                }
+
+                UpdateMuatanDipilihSummary();
+                pnlMuatanSummaryBar.Location = new Point(0, pnlMuatanTableOuter.Bottom + 12);
+                LayoutAll();
             }
             catch (Exception ex)
             {
@@ -2710,8 +3438,8 @@ namespace AGRIVA
 
         private void DgvMuatanBarang_CellPainting(object sender, DataGridViewCellPaintingEventArgs e)
         {
-            if (_muatanMode != "muatan") return;
-            if (e.RowIndex < 0) return;
+            if (_muatanMode != "muatan" || !HasManifestGridColumns()) return;
+            if (e.RowIndex < 0 || e.ColumnIndex < 0 || e.ColumnIndex >= dgvMuatanBarang.Columns.Count) return;
             Color rowBg = (e.RowIndex % 2 == 0) ? Color.FromArgb(250, 244, 230) : Color.White;
             if ((e.State & DataGridViewElementStates.Selected) != 0) rowBg = Color.FromArgb(242, 237, 224);
 
@@ -2803,35 +3531,74 @@ namespace AGRIVA
 
         private void BtnBuatSuratJalan_Click()
         {
-            var selectedIds = new List<int>();
-            foreach (DataGridViewRow row in dgvMuatanBarang.Rows)
+            if (currentUser == null || (currentUser.IdRole != 1 && currentUser.IdRole != 3) ||
+                _muatanMode != "muatan" || !HasManifestGridColumns())
             {
-                if (Convert.ToBoolean(row.Cells["colMuatanCheck"].Value))
-                {
-                    selectedIds.Add(Convert.ToInt32(row.Cells["colMuatanId"].Value));
-                }
+                MessageBox.Show("Daftar manifest belum siap atau akun tidak memiliki izin.",
+                    "Manifest Pengiriman", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
             }
 
-            if (selectedIds.Count == 0)
+            selectedShipmentIds = new List<int>();
+            foreach (DataGridViewRow row in dgvMuatanBarang.Rows)
+            {
+                object checkedValue = row.Cells["colMuatanCheck"].Value;
+                if (checkedValue != null && Convert.ToBoolean(checkedValue))
+                    selectedShipmentIds.Add(Convert.ToInt32(row.Cells["colMuatanId"].Value));
+            }
+
+            if (selectedShipmentIds.Count == 0)
             {
                 lblMuatanError.Visible = true;
                 return;
             }
 
             lblMuatanError.Visible = false;
+            txtSuratJalanTujuan.Clear();
+            txtSuratJalanAlamat.Clear();
+            txtSuratJalanCatatan.Clear();
+            lblSuratJalanError.Visible = false;
+            ShowModalCard(pnlModalSuratJalanCard);
+            txtSuratJalanTujuan.Focus();
+        }
 
+        private void ConfirmBuatSuratJalan()
+        {
+            if (string.IsNullOrWhiteSpace(txtSuratJalanTujuan.Text) || string.IsNullOrWhiteSpace(txtSuratJalanAlamat.Text))
+            {
+                lblSuratJalanError.Text = "Tujuan dan alamat tujuan wajib diisi.";
+                lblSuratJalanError.Visible = true;
+                return;
+            }
             try
             {
-                panenController.TandaiTerkirim(selectedIds);
-
-                ShowToast("Surat Jalan telah dibuat", $"{selectedIds.Count} muatan barang siap dikirim");
+                Pengiriman surat = panenController.BuatSuratJalan(selectedShipmentIds, txtSuratJalanTujuan.Text,
+                    txtSuratJalanAlamat.Text, txtSuratJalanCatatan.Text, currentUser);
+                CloseModalSuratJalan();
+                ShowToast("Surat Jalan Dibuat", surat.NoSuratJalan + " • " + selectedShipmentIds.Count + " transaksi siap dikirim");
                 LoadMuatanBarangData();
-                LoadDashboardStats();
+                if (currentUser != null && (currentUser.IdRole == 1 || currentUser.IdRole == 2))
+                    LoadDashboardStats();
             }
             catch (Exception ex)
             {
-                MessageBox.Show("Gagal membuat surat jalan: " + ex.Message);
+                lblSuratJalanError.Text = "Gagal membuat surat jalan: " + ex.Message;
+                lblSuratJalanError.Visible = true;
             }
+        }
+
+        private void CloseModalSuratJalan()
+        {
+            HideAllModalCards();
+            pnlModalOverlay.Visible = false;
+        }
+
+        private void FinishSavePanen(string namaKomoditas)
+        {
+            ResetSetorForm();
+            LoadSetorData();
+            LoadDashboardStats();
+            ShowToast("Data Berhasil Disimpan", "Setoran panen " + namaKomoditas + " berhasil dicatat");
         }
 
         // ══════════════════════════════════════════════════════════
@@ -2855,7 +3622,7 @@ namespace AGRIVA
             dgvOther.Columns.Add(new DataGridViewTextBoxColumn { Name = "colUserUname", HeaderText = "Nama Pengguna", Width = 180 });
             dgvOther.Columns.Add(new DataGridViewTextBoxColumn { Name = "colUserPeran", HeaderText = "Peran", Width = 160 });
             dgvOther.Columns.Add(new DataGridViewTextBoxColumn { Name = "colUserStatus", HeaderText = "Status", Width = 130 });
-            dgvOther.Columns.Add(new DataGridViewTextBoxColumn { Name = "colUserAksi", HeaderText = "Aksi", Width = 80 });
+            dgvOther.Columns.Add(new DataGridViewTextBoxColumn { Name = "colUserAksi", HeaderText = "Aksi", Width = 120 });
 
             dgvOther.CellPainting -= DgvUser_CellPainting;
             dgvOther.CellPainting += DgvUser_CellPainting;
@@ -2992,11 +3759,29 @@ namespace AGRIVA
             }
             else if (colName == "colUserAksi")
             {
-                // Pencil action icon
-                int iconSz = 22;
-                int ix = e.CellBounds.X + (e.CellBounds.Width - iconSz) / 2;
-                int iy = e.CellBounds.Y + (e.CellBounds.Height - iconSz) / 2;
-                DrawPencilAction(e.Graphics, e.CellBounds);
+                int gap = 5;
+                int buttonWidth = (e.CellBounds.Width - 3 * gap) / 2;
+                int buttonHeight = 25;
+                int top = e.CellBounds.Y + (e.CellBounds.Height - buttonHeight) / 2;
+                var editRect = new Rectangle(e.CellBounds.X + gap, top, buttonWidth, buttonHeight);
+                var resetRect = new Rectangle(editRect.Right + gap, top, buttonWidth, buttonHeight);
+                using (var editPath = RoundedPath(editRect, 6))
+                using (var resetPath = RoundedPath(resetRect, 6))
+                using (var white = new SolidBrush(Color.White))
+                using (var olive = new SolidBrush(Color.FromArgb(253, 229, 180)))
+                using (var border = new Pen(C_DARK_BORDER, 1f))
+                using (var font = new Font("Segoe UI", 7.5F, FontStyle.Bold))
+                using (var text = new SolidBrush(C_TEXT_DARK))
+                {
+                    e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                    e.Graphics.FillPath(white, editPath);
+                    e.Graphics.DrawPath(border, editPath);
+                    e.Graphics.FillPath(olive, resetPath);
+                    e.Graphics.DrawPath(border, resetPath);
+                    var centered = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+                    e.Graphics.DrawString("Edit", font, text, editRect, centered);
+                    e.Graphics.DrawString("Reset", font, text, resetRect, centered);
+                }
             }
 
             e.Handled = true;
@@ -3006,15 +3791,42 @@ namespace AGRIVA
 
         private void DgvUser_CellClick(object sender, DataGridViewCellEventArgs e)
         {
-            if (e.RowIndex >= 0 && dgvOther.Columns.Contains("colUserAksi") && e.ColumnIndex == dgvOther.Columns["colUserAksi"].Index)
-            {
-                int idUser = Convert.ToInt32(dgvOther.Rows[e.RowIndex].Cells["colUserId"].Value);
-                string nama = dgvOther.Rows[e.RowIndex].Cells["colUserNama"].Value?.ToString();
-                string uname = dgvOther.Rows[e.RowIndex].Cells["colUserUname"].Value?.ToString();
-                string peran = dgvOther.Rows[e.RowIndex].Cells["colUserPeran"].Value?.ToString();
-                string status = dgvOther.Rows[e.RowIndex].Cells["colUserStatus"].Value?.ToString();
+            if (e.RowIndex < 0 || !dgvOther.Columns.Contains("colUserAksi") || e.ColumnIndex != dgvOther.Columns["colUserAksi"].Index) return;
+            DataGridViewRow row = dgvOther.Rows[e.RowIndex];
+            int idUser = Convert.ToInt32(row.Cells["colUserId"].Value);
+            string nama = row.Cells["colUserNama"].Value?.ToString();
+            string uname = row.Cells["colUserUname"].Value?.ToString();
 
-                OpenModalEditUser(idUser, nama, uname, peran, status);
+            Rectangle cell = dgvOther.GetCellDisplayRectangle(e.ColumnIndex, e.RowIndex, false);
+            int clickX = dgvOther.PointToClient(Cursor.Position).X - cell.X;
+            if (clickX >= cell.Width / 2)
+            {
+                ResetPasswordPengguna(idUser, nama, uname);
+                return;
+            }
+
+            string peran = row.Cells["colUserPeran"].Value?.ToString();
+            string status = row.Cells["colUserStatus"].Value?.ToString();
+            OpenModalEditUser(idUser, nama, uname, peran, status);
+        }
+
+        private void ResetPasswordPengguna(int idPengguna, string nama, string username)
+        {
+            DialogResult confirmation = MessageBox.Show(
+                "Reset password akun " + username + " (" + nama + ")?\n\nPassword baru akan dibuat secara acak dan hanya ditampilkan sekali.",
+                "Konfirmasi Reset Password", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+            if (confirmation != DialogResult.Yes) return;
+
+            try
+            {
+                string temporaryPassword = penggunaController.ResetPasswordSementara(idPengguna);
+                MessageBox.Show(
+                    "Password sementara untuk " + username + ":\n\n" + temporaryPassword + "\n\nSampaikan password ini kepada pemilik akun melalui kanal yang aman. Pengguna dapat menggantinya melalui menu Ganti Password.",
+                    "Reset Password Berhasil", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Reset password gagal: " + ex.Message, "Peringatan", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
 
@@ -3087,6 +3899,7 @@ namespace AGRIVA
 
             try
             {
+                bool creatingNewUser = _selectedEditUserId <= 0;
                 penggunaController.Simpan(new Pengguna
                 {
                     IdPengguna = _selectedEditUserId,
@@ -3099,7 +3912,8 @@ namespace AGRIVA
 
                 CloseModalUser();
                 LoadUserData();
-                ShowToast($"Akun {nama} berhasil diperbarui", "");
+                ShowToast(creatingNewUser ? "Akun pengguna berhasil dibuat" : "Akun pengguna berhasil diperbarui",
+                    creatingNewUser ? "Password awal akun baru: 12345" : "");
             }
             catch (Exception ex)
             {

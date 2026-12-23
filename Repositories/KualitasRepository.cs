@@ -6,7 +6,7 @@ using AGRIVA.Models;
 namespace AGRIVA.Repositories
 {
     /// <summary>Akses data master kualitas dari SQLite.</summary>
-    public class KualitasRepository
+    public class KualitasRepository : IKualitasRepository
     {
         public List<Kualitas> GetAll()
         {
