@@ -80,6 +80,7 @@
     <Compile Include="Views\DashboardForm.Designer.cs">
       <DependentUpon>DashboardForm.cs</DependentUpon>
     </Compile>
+    <Compile Include="Views\MuatanGridContract.cs" />
     <Compile Include="Views\DataPetaniForms.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -105,9 +106,29 @@
       <DependentUpon>Form1.cs</DependentUpon>
     </Compile>
     <Compile Include="Data\Koneksi.cs" />
+    <Compile Include="Data\DatabaseInitializer.cs" />
+    <Compile Include="Data\SqliteUnitOfWork.cs" />
+    <Compile Include="Models\Pengiriman.cs" />
+    <Compile Include="Models\PricingSnapshot.cs" />
+    <Compile Include="Services\PetaniService.cs" />
+    <Compile Include="Services\AuthenticationService.cs" />
+    <Compile Include="Services\BackupService.cs" />
+    <Compile Include="Services\CsvExportService.cs" />
+    <Compile Include="Services\TemporaryPasswordGenerator.cs" />
+    <Compile Include="Services\KomoditasService.cs" />
+    <Compile Include="Services\PenggunaService.cs" />
+    <Compile Include="Services\DashboardService.cs" />
+    <Compile Include="Services\LaporanService.cs" />
+    <Compile Include="Services\KualitasService.cs" />
+    <Compile Include="Services\AuthorizationService.cs" />
+    <Compile Include="Services\HargaBasiException.cs" />
+    <Compile Include="Services\PanenService.cs" />
+    <Compile Include="Services\PricingStrategy.cs" />
+    <Compile Include="Controllers\BackupController.cs" />
     <Compile Include="Models\Petani.cs" />
     <Compile Include="Models\Komoditas.cs" />
     <Compile Include="Models\Panen.cs" />
+    <Compile Include="Models\NotaPanen.cs" />
     <Compile Include="Models\Kualitas.cs" />
     <Compile Include="Models\Pengguna.cs" />
     <Compile Include="Models\PasswordHasher.cs" />
@@ -119,6 +140,7 @@
     <Compile Include="Repositories\KualitasRepository.cs" />
     <Compile Include="Repositories\PenggunaRepository.cs" />
     <Compile Include="Repositories\DashboardRepository.cs" />
+    <Compile Include="Repositories\RepositoryContracts.cs" />
     <Compile Include="Controllers\PetaniController.cs" />
     <Compile Include="Controllers\KomoditasController.cs" />
     <Compile Include="Controllers\PanenController.cs" />

@@ -2,25 +2,29 @@ using System;
 using System.Collections.Generic;
 using AGRIVA.Models;
 using AGRIVA.Repositories;
+using AGRIVA.Services;
 
 namespace AGRIVA.Controllers
 {
-    /// <summary>Penghubung tampilan dengan data master kualitas.</summary>
+    /// <summary>Adapter baca master kualitas melalui KualitasService.</summary>
     public class KualitasController
     {
-        private readonly KualitasRepository repository;
+        private readonly KualitasService service;
 
-        public KualitasController() : this(new KualitasRepository()) { }
+        public KualitasController() : this(new KualitasService(new KualitasRepository())) { }
 
         public KualitasController(KualitasRepository repository)
+            : this(new KualitasService(repository)) { }
+
+        public KualitasController(KualitasService service)
         {
-            if (repository == null) throw new ArgumentNullException("repository");
-            this.repository = repository;
+            if (service == null) throw new ArgumentNullException("service");
+            this.service = service;
         }
 
         public List<Kualitas> AmbilSemua()
         {
-            return repository.GetAll();
+            return service.GetAll(SesiPengguna.SaatIni);
         }
     }
 }

@@ -6,7 +6,7 @@ using AGRIVA.Models;
 
 namespace AGRIVA.Repositories
 {
-    public class PetaniRepository
+    public class PetaniRepository : IPetaniRepository
     {
         public DataTable GetAll()
         {
@@ -48,6 +48,18 @@ namespace AGRIVA.Repositories
                 }
             }
             return result;
+        }
+
+        public int? GetActiveFlag(int idPetani)
+        {
+            using (var connection = Koneksi.GetConnection())
+            using (var command = new SQLiteCommand("SELECT is_aktif FROM tb_petani WHERE id_petani=@id;", connection))
+            {
+                command.Parameters.AddWithValue("@id", idPetani);
+                connection.Open();
+                object value = command.ExecuteScalar();
+                return value == null || value == DBNull.Value ? (int?)null : Convert.ToInt32(value);
+            }
         }
 
         public void Save(Petani petani)

@@ -12,6 +12,7 @@ namespace AGRIVA.Models
         public int IdKomoditas { get; set; }
         public int IdKualitas { get; set; }
         public int IdPetugas { get; set; }
+        public int IdPengiriman { get; set; }
         public int IdStatusBarang { get; set; }
         public double BeratKg { get; set; }
         public double HargaSaatTransaksi { get; set; }

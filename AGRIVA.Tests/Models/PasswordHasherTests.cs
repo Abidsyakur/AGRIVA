@@ -49,6 +49,49 @@ namespace AGRIVA.Tests.Models
             Assert.IsFalse(PasswordHasher.Verify("password", "PBKDF2-SHA256$abc$%%%$%%%"));
         }
 
+
+        [TestMethod]
+        public void CreateCredentials_StoresHashAndSaltSeparately_AndVerifiesPassword()
+        {
+            string hash, salt;
+            int iterations;
+            PasswordHasher.CreateCredentials("password-baru", out hash, out salt, out iterations);
+
+            Assert.IsFalse(string.IsNullOrWhiteSpace(hash));
+            Assert.IsFalse(string.IsNullOrWhiteSpace(salt));
+            Assert.AreNotEqual(hash, salt);
+            Assert.IsTrue(PasswordHasher.Verify("password-baru", hash, salt, iterations));
+            Assert.IsFalse(PasswordHasher.Verify("password-salah", hash, salt, iterations));
+            Assert.IsTrue(iterations >= PasswordHasher.DefaultIterations);
+        }
+
+        [TestMethod]
+        public void CreateCredentials_UsesRandomSaltForSamePassword()
+        {
+            string firstHash, firstSalt, secondHash, secondSalt;
+            int firstIterations, secondIterations;
+            PasswordHasher.CreateCredentials("sama", out firstHash, out firstSalt, out firstIterations);
+            PasswordHasher.CreateCredentials("sama", out secondHash, out secondSalt, out secondIterations);
+
+            Assert.AreNotEqual(firstSalt, secondSalt);
+            Assert.AreNotEqual(firstHash, secondHash);
+            Assert.IsTrue(PasswordHasher.Verify("sama", firstHash, firstSalt, firstIterations));
+            Assert.IsTrue(PasswordHasher.Verify("sama", secondHash, secondSalt, secondIterations));
+        }
+
+
+        [TestMethod]
+        public void CreateCredentials_PreservesLeadingAndTrailingPasswordSpaces()
+        {
+            const string passwordWithSpaces = "  password-AGRIVA  ";
+            string hash, salt;
+            int iterations;
+            PasswordHasher.CreateCredentials(passwordWithSpaces, out hash, out salt, out iterations);
+
+            Assert.IsTrue(PasswordHasher.Verify(passwordWithSpaces, hash, salt, iterations));
+            Assert.IsFalse(PasswordHasher.Verify("password-AGRIVA", hash, salt, iterations));
+        }
+
         [TestMethod]
         public void Hash_WithNullPassword_ThrowsArgumentNullException()
         {

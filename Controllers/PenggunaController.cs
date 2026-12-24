@@ -2,29 +2,50 @@ using System;
 using System.Data;
 using AGRIVA.Models;
 using AGRIVA.Repositories;
+using AGRIVA.Services;
 
 namespace AGRIVA.Controllers
 {
-    /// <summary>Aturan aplikasi untuk manajemen pengguna.</summary>
+    /// <summary>Adapter Windows Forms; aturan akun dan kredensial berada pada PenggunaService.</summary>
     public class PenggunaController
     {
-        private readonly PenggunaRepository repository;
-        public PenggunaController() : this(new PenggunaRepository()) { }
+        private readonly PenggunaService service;
+
+        public PenggunaController() : this(new PenggunaService(new PenggunaRepository())) { }
+
+        // Constructor lama dipertahankan untuk kompatibilitas.
         public PenggunaController(PenggunaRepository repository)
+            : this(new PenggunaService(repository)) { }
+
+        public PenggunaController(PenggunaService service)
         {
-            if (repository == null) throw new ArgumentNullException("repository");
-            this.repository = repository;
+            if (service == null) throw new ArgumentNullException("service");
+            this.service = service;
         }
-        public DataTable AmbilSemua() { return repository.GetAll(); }
+
+        public DataTable AmbilSemua()
+        {
+            return service.GetAll(SesiPengguna.SaatIni);
+        }
+
+        public void GantiPasswordSendiri(string passwordLama, string passwordBaru)
+        {
+            service.ChangeOwnPassword(passwordLama, passwordBaru, SesiPengguna.SaatIni);
+        }
+
+        public void ResetPassword(int idPengguna, string passwordBaru)
+        {
+            service.ResetPassword(idPengguna, passwordBaru, SesiPengguna.SaatIni);
+        }
+
+        public string ResetPasswordSementara(int idPengguna)
+        {
+            return service.ResetPasswordToTemporary(idPengguna, SesiPengguna.SaatIni);
+        }
+
         public void Simpan(Pengguna pengguna)
         {
-            if (pengguna == null) throw new ArgumentNullException("pengguna");
-            if (string.IsNullOrWhiteSpace(pengguna.NamaLengkap)) throw new ArgumentException("Nama lengkap wajib diisi.");
-            if (string.IsNullOrWhiteSpace(pengguna.Username)) throw new ArgumentException("Nama pengguna wajib diisi.");
-            if (pengguna.IdRole <= 0) throw new ArgumentException("Peran pengguna tidak valid.");
-            if (pengguna.IsAktif != 0 && pengguna.IsAktif != 1) throw new ArgumentException("Status pengguna tidak valid.");
-            if (pengguna.IdPengguna <= 0) repository.Add(pengguna);
-            else repository.Update(pengguna);
+            service.Save(pengguna, SesiPengguna.SaatIni);
         }
     }
 }
