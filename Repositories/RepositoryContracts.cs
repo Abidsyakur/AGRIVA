@@ -58,4 +58,13 @@ namespace AGRIVA.Repositories
         void Cancel(int idPanen, string reason, Pengguna actor);
         Pengiriman CreateShipment(IEnumerable<int> selectedIds, string destination, string address, string note, Pengguna actor);
     }
+
+    public interface IPengirimanRepository
+    {
+        List<Pengiriman> GetByDriver(int idSupir);
+        Pengiriman GetById(int idPengiriman);
+        void UpdateStatus(int idPengiriman, int idSupir,
+            string expectedCurrentStatus, string nextStatus,
+            DateTime timestamp);
+    }
 }
